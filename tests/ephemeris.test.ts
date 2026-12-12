@@ -5,6 +5,8 @@ import {
   classifyOrbitRegime,
   computeEphemeris,
   computeOrbitalSpeedKmS,
+  equationOfTimeMinutes,
+  getCurrentUtcSolarClock,
   latLonDegToLocalUnit,
   normalizedToAltitudeKm,
   worldPositionToLatLonDeg,
@@ -62,5 +64,18 @@ describe('ephemeris & orbital math', () => {
       expect(PRESET_REGISTRY[id].altitudeKm).toBeGreaterThanOrEqual(MIN_ALTITUDE_KM);
       expect(PRESET_REGISTRY[id].altitudeKm).toBeLessThanOrEqual(MAX_ALTITUDE_KM);
     }
+  });
+
+  it('computes realistic Equation of Time and real-time UTC solar clock', () => {
+    // Peak positive EoT occurs around early November (~+16 min); negative around mid-February (~-14 min)
+    expect(equationOfTimeMinutes(307)).toBeGreaterThan(12);
+    expect(equationOfTimeMinutes(43)).toBeLessThan(-10);
+
+    const sampleDate = new Date('2026-06-21T12:30:00.000Z');
+    const clock = getCurrentUtcSolarClock(sampleDate);
+    expect(clock.dayOfYear).toBe(172);
+    expect(clock.utcMinutes).toBeCloseTo(750, 3);
+    expect(clock.apparentSolarMinutes).toBeGreaterThan(730);
+    expect(clock.apparentSolarMinutes).toBeLessThan(770);
   });
 });

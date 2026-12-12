@@ -14,12 +14,20 @@ export interface HudCallbacks {
   readonly onAltitudeChange: (altitudeKm: number) => void;
   readonly onUtcMinutesChange: (utcMinutes: number) => void;
   readonly onToggleCruise: () => void;
+  readonly onToggleLiveMode: () => void;
   readonly onCycleTimeScale: (nextScale: number) => void;
   readonly onToggleHud: () => void;
 }
 
 const TIME_SCALES: readonly number[] = [1, 20, 120];
 const SLIDER_ALT_MAX = 1000;
+
+const REGIME_LABELS: Readonly<Record<CameraTelemetry['regime'], string>> = {
+  LEO: '近地軌道',
+  MEO: '中地軌道',
+  GEO: '同步軌道',
+  DEEP: '深空',
+};
 
 function formatUtcMinutes(utcMinutes: number): string {
   const normalized = ((Math.floor(utcMinutes) % 1440) + 1440) % 1440;
@@ -46,19 +54,20 @@ function nextTimeScale(current: number): number {
 
 function createMetricCell(labelText: string, initialValue: string): {
   readonly wrapper: HTMLDivElement;
+  readonly labelEl: HTMLSpanElement;
   readonly valueEl: HTMLSpanElement;
 } {
   const wrapper = document.createElement('div');
-  const label = document.createElement('span');
-  label.className = 'metric-label';
-  label.textContent = labelText;
+  const labelEl = document.createElement('span');
+  labelEl.className = 'metric-label';
+  labelEl.textContent = labelText;
 
   const valueEl = document.createElement('span');
   valueEl.className = 'metric-value';
   valueEl.textContent = initialValue;
 
-  wrapper.append(label, valueEl);
-  return { wrapper, valueEl };
+  wrapper.append(labelEl, valueEl);
+  return { wrapper, labelEl, valueEl };
 }
 
 export class HudController {
@@ -68,8 +77,12 @@ export class HudController {
   private readonly valAlt: HTMLSpanElement;
   private readonly valVel: HTMLSpanElement;
   private readonly valCoord: HTMLSpanElement;
+  private readonly labelTime: HTMLSpanElement;
   private readonly valTime: HTMLSpanElement;
+  private readonly kpMetricWrapper: HTMLDivElement;
+  private readonly valKp: HTMLSpanElement;
 
+  private readonly btnLive: HTMLButtonElement;
   private readonly btnCruise: HTMLButtonElement;
   private readonly btnTimeScale: HTMLButtonElement;
   private readonly btnHud: HTMLButtonElement;
@@ -108,21 +121,27 @@ export class HudController {
     const metricsGrid = document.createElement('div');
     metricsGrid.className = 'metrics';
 
-    const altMetric = createMetricCell('軌道高度', '408 km (LEO)');
+    const altMetric = createMetricCell('軌道高度', '408 km（近地軌道）');
     const velMetric = createMetricCell('軌道速度', '7.66 km/s');
     const coordMetric = createMetricCell('星下點座標', '0.0°N, 0.0°E');
     const timeMetric = createMetricCell('模擬時間 (UTC)', '05:00 UTC');
+    const kpMetric = createMetricCell('地磁極光指數 (NOAA)', 'Kp 3.5');
+    kpMetric.wrapper.className = 'metric-kp hidden';
 
     this.valAlt = altMetric.valueEl;
     this.valVel = velMetric.valueEl;
     this.valCoord = coordMetric.valueEl;
+    this.labelTime = timeMetric.labelEl;
     this.valTime = timeMetric.valueEl;
+    this.kpMetricWrapper = kpMetric.wrapper;
+    this.valKp = kpMetric.valueEl;
 
     metricsGrid.append(
       altMetric.wrapper,
       velMetric.wrapper,
       coordMetric.wrapper,
-      timeMetric.wrapper
+      timeMetric.wrapper,
+      kpMetric.wrapper
     );
     telemetryHeader.append(brand, metricsGrid);
 
@@ -130,6 +149,12 @@ export class HudController {
     const topActions = document.createElement('nav');
     topActions.className = 'hud hud-top-actions';
     topActions.setAttribute('aria-label', 'Simulation controls');
+
+    this.btnLive = document.createElement('button');
+    this.btnLive.type = 'button';
+    this.btnLive.className = 'btn btn-live';
+    this.btnLive.textContent = 'Live Earth';
+    this.btnLive.addEventListener('click', this.handleLiveClick);
 
     this.btnCruise = document.createElement('button');
     this.btnCruise.type = 'button';
@@ -149,7 +174,7 @@ export class HudController {
     this.btnHud.textContent = '純淨視角 [H]';
     this.btnHud.addEventListener('click', this.handleHudToggleClick);
 
-    topActions.append(this.btnCruise, this.btnTimeScale, this.btnHud);
+    topActions.append(this.btnLive, this.btnCruise, this.btnTimeScale, this.btnHud);
 
     // Bottom-center glass dock
     const bottomDock = document.createElement('footer');
@@ -275,7 +300,8 @@ export class HudController {
 
   updateTelemetry(telemetry: CameraTelemetry, state: Readonly<SimulationState>): void {
     const formattedAlt = formatAltitudeKm(telemetry.altitudeKm);
-    this.valAlt.textContent = `${formattedAlt} (${telemetry.regime})`;
+    const regimeLabel = REGIME_LABELS[telemetry.regime];
+    this.valAlt.textContent = `${formattedAlt}（${regimeLabel}）`;
     this.valVel.textContent = `${telemetry.orbitalSpeedKmS.toFixed(2)} km/s`;
     this.valCoord.textContent = formatLatLon(
       telemetry.subSatelliteLatDeg,
@@ -283,7 +309,23 @@ export class HudController {
     );
 
     const formattedUtc = formatUtcMinutes(state.utcMinutes);
+    this.labelTime.textContent = state.liveMode ? '即時時間 (UTC)' : '模擬時間 (UTC)';
     this.valTime.textContent = formattedUtc;
+
+    this.kpMetricWrapper.classList.toggle('hidden', !state.liveMode);
+    if (state.liveMode) {
+      if (state.liveStatus === 'loading') {
+        this.valKp.textContent = '讀取 NOAA 中…';
+      } else if (state.liveStatus === 'live') {
+        this.valKp.textContent = `Kp ${state.kpIndex.toFixed(1)}（即時）`;
+      } else {
+        this.valKp.textContent = `Kp ${state.kpIndex.toFixed(1)}（離線備援）`;
+      }
+    }
+
+    this.btnLive.classList.toggle('live-active', state.liveMode);
+    this.btnLive.classList.toggle('live-error', state.liveMode && state.liveStatus === 'error');
+    this.btnLive.textContent = state.liveMode ? 'Live Earth：開' : 'Live Earth';
 
     if (!this.draggingAltSlider) {
       const norm = altitudeKmToNormalized(telemetry.altitudeKm);
@@ -293,7 +335,7 @@ export class HudController {
 
     if (!this.draggingTimeSlider) {
       this.sliderTime.value = String(Math.round(((state.utcMinutes % 1440) + 1440) % 1440));
-      this.sliderTimeLabel.textContent = formattedUtc;
+      this.sliderTimeLabel.textContent = state.liveMode ? `${formattedUtc} · 即時` : formattedUtc;
     }
 
     this.btnCruise.classList.toggle('active', state.cruiseEnabled);
@@ -333,6 +375,7 @@ export class HudController {
   dispose(): void {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('pointerup', this.handleGlobalPointerUp);
+    this.btnLive.removeEventListener('click', this.handleLiveClick);
     this.btnCruise.removeEventListener('click', this.handleCruiseClick);
     this.btnTimeScale.removeEventListener('click', this.handleTimeScaleClick);
     this.btnHud.removeEventListener('click', this.handleHudToggleClick);
@@ -345,6 +388,10 @@ export class HudController {
     this.sliderTime.removeEventListener('change', this.handleTimePointerUp);
     this.hudRoot.remove();
   }
+
+  private readonly handleLiveClick = (): void => {
+    this.callbacks.onToggleLiveMode();
+  };
 
   private readonly handleCruiseClick = (): void => {
     this.callbacks.onToggleCruise();

@@ -20,6 +20,10 @@ function makeState(overrides: Partial<SimulationState> = {}): SimulationState {
     cruiseEnabled: false,
     activePreset: 'leo',
     hudVisible: true,
+    liveMode: false,
+    kpIndex: 3.5,
+    kpObservedAtUtc: null,
+    liveStatus: 'idle',
     ...overrides,
   };
 }

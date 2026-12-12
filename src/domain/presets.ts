@@ -3,7 +3,7 @@ import type { CameraPresetId, PresetSpec } from './types';
 export const PRESET_REGISTRY = {
   leo: {
     id: 'leo',
-    label: 'LEO 軌道巡航',
+    label: '近地軌道巡航',
     altitudeKm: 408,
     orbitPhaseRad: 0.42,
     inclinationDeg: 51.64,

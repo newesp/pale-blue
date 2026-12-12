@@ -172,43 +172,47 @@ const CLOUD_FRAGMENT_SHADER = /* glsl */ `
     vec3 nightBase = vec3(0.012, 0.018, 0.032) * (0.65 + 0.35 * clamp(uStarExposure, 0.2, 1.4));
     vec3 color = mix(nightBase, dayColor, dayMask);
 
-    // Localized night-side thunderstorm lightning flashes in tropical & mid-latitude cloud bands
+    // Subtle, realistic intra-cloud night-side thunderstorm lightning in LEO only
+    float altLightningFade = 1.0 - smoothstep(1800.0, 6500.0, uAltitudeKm);
     float absLatDeg = abs(asin(clamp(localDir.y, -1.0, 1.0))) * RAD_TO_DEG;
-    float latGate = smoothstep(52.0, 38.0, absLatDeg);
-    float nightGate = smoothstep(-0.04, -0.16, NdotL);
-    float cloudGate = smoothstep(0.42, 0.64, cloudAlpha);
+    float latGate = smoothstep(46.0, 32.0, absLatDeg);
+    float nightGate = smoothstep(-0.08, -0.22, NdotL);
+    float cloudGate = smoothstep(0.55, 0.78, cloudAlpha);
 
     float lightningIntensity = 0.0;
-    if (latGate > 0.001 && nightGate > 0.001 && cloudGate > 0.001) {
-      vec2 storm = voronoiStorm(localDir * 28.0);
+    if (altLightningFade > 0.001 && latGate > 0.001 && nightGate > 0.001 && cloudGate > 0.001) {
+      // Storm cell scale ~130 km with tight 15-35 km illuminated cloud core
+      vec2 storm = voronoiStorm(localDir * 96.0);
       float cellDist = storm.x;
       float cellSeed = storm.y;
 
-      // Only a fraction of storm cells are active convective complexes
-      float isStormCell = step(0.66, cellSeed);
-      float rate = 2.4 + fract(cellSeed * 19.37) * 2.6;
+      // Only ~10% of dense convective cloud cells produce occasional flashes
+      float isStormCell = step(0.90, cellSeed);
+      float rate = 0.45 + fract(cellSeed * 19.37) * 0.55;
       float phaseTime = uTime * rate + cellSeed * 137.5;
       float slot = floor(phaseTime);
       float slotFrac = fract(phaseTime);
 
       float strikeRoll = hash31(vec3(cellSeed * 91.7, slot * 0.317, 13.7));
-      float strikeActive = step(0.925, strikeRoll);
+      float strikeActive = step(0.968, strikeRoll);
 
-      // Sharp primary stroke + brief secondary return stroke within ~0.2s
-      float primaryPulse = exp(-slotFrac * 28.0);
-      float restrike = step(0.11, slotFrac) * exp(-(slotFrac - 0.11) * 34.0) * 0.62;
-      float temporalEnv = (primaryPulse + restrike) * smoothstep(0.45, 0.0, slotFrac);
+      // Brief, restrained intra-cloud flash (~0.12s) with rare faint restrike
+      float primaryPulse = exp(-slotFrac * 24.0);
+      float restrike = step(0.08, slotFrac) * exp(-(slotFrac - 0.08) * 32.0) * 0.45;
+      float temporalEnv = (primaryPulse + restrike) * smoothstep(0.28, 0.0, slotFrac);
 
-      // Localized core plus illuminated surrounding anvil cloud glow
-      float spatialGlow = exp(-cellDist * cellDist * 18.0) * 0.85 + exp(-cellDist * cellDist * 5.2) * 0.28;
+      // Tight intra-cloud core plus soft diffused anvil glow (no harsh neon halo)
+      float spatialGlow = exp(-cellDist * cellDist * 65.0) * 0.82 + exp(-cellDist * cellDist * 18.0) * 0.18;
 
-      lightningIntensity = latGate * nightGate * cloudGate * isStormCell * strikeActive * temporalEnv * spatialGlow;
-      color += vec3(0.68, 0.88, 1.0) * 3.8 * lightningIntensity;
+      lightningIntensity =
+        altLightningFade * latGate * nightGate * cloudGate *
+        isStormCell * strikeActive * temporalEnv * spatialGlow;
+      color += vec3(0.72, 0.86, 1.0) * 0.95 * lightningIntensity;
     }
 
-    // Keep night clouds slightly more translucent unless illuminated by lightning so city lights shine softly beneath
+    // Keep night clouds slightly more translucent unless softly illuminated so city lights shine beneath
     float nightAlphaScale = mix(0.68, 1.0, dayMask);
-    float finalAlpha = clamp(cloudAlpha * nightAlphaScale + lightningIntensity * 0.65, 0.0, 1.0);
+    float finalAlpha = clamp(cloudAlpha * nightAlphaScale + lightningIntensity * 0.22, 0.0, 1.0);
 
     gl_FragColor = vec4(color, finalAlpha);
   }

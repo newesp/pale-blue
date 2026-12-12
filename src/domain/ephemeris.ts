@@ -110,6 +110,42 @@ export function computeEphemeris(
 }
 
 /**
+ * Approximate Equation of Time (minutes) for a given day of year (1..366).
+ * Accounts for Earth's orbital eccentricity and axial obliquity.
+ */
+export function equationOfTimeMinutes(dayOfYear: number): number {
+  const b = (TWO_PI * (dayOfYear - 81)) / 365;
+  return 9.87 * Math.sin(2 * b) - 7.53 * Math.cos(b) - 1.5 * Math.sin(b);
+}
+
+/**
+ * Extract real-time UTC day-of-year and solar-time minutes (including Equation of Time)
+ * from a JS Date for Live Earth sun positioning.
+ */
+export function getCurrentUtcSolarClock(now: Date = new Date()): {
+  readonly dayOfYear: number;
+  readonly utcMinutes: number;
+  readonly apparentSolarMinutes: number;
+} {
+  const yearStartUtc = Date.UTC(now.getUTCFullYear(), 0, 1);
+  const elapsedDays = (now.getTime() - yearStartUtc) / 86_400_000;
+  const dayOfYear = Math.floor(elapsedDays) + 1;
+  const utcMinutes =
+    now.getUTCHours() * 60 +
+    now.getUTCMinutes() +
+    now.getUTCSeconds() / 60 +
+    now.getUTCMilliseconds() / 60_000;
+  const apparentSolarMinutes =
+    ((utcMinutes + equationOfTimeMinutes(dayOfYear + utcMinutes / 1440)) % 1440 + 1440) % 1440;
+
+  return {
+    dayOfYear,
+    utcMinutes,
+    apparentSolarMinutes,
+  };
+}
+
+/**
  * Convert world-space position (in ECI Y-up frame) and Earth's Y-rotation to geocentric lat/lon in degrees.
  * Matches Three.js SphereGeometry equirectangular UV convention:
  * At earthRotationRad = 0, local (+1, 0, 0) corresponds to lon = 0° (Prime Meridian) when sphere is rotated by -PI/2 or standard offset.

@@ -122,6 +122,16 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+.metric-kp {
+  grid-column: 1 / -1;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 190, 255, 0.12);
+}
+
+.metric-kp.hidden {
+  display: none;
+}
+
 /* Top-Right Action Toggles */
 .hud-top-actions {
   top: 20px;
@@ -153,6 +163,39 @@ body,
   border-color: rgba(91, 184, 255, 0.72);
   color: #cfeaff;
   background: rgba(30, 68, 118, 0.48);
+}
+
+.btn-live::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: rgba(148, 174, 210, 0.45);
+  vertical-align: middle;
+}
+
+.btn-live.live-active {
+  border-color: rgba(77, 240, 168, 0.72);
+  color: #d6ffec;
+  background: rgba(18, 86, 62, 0.52);
+}
+
+.btn-live.live-active::before {
+  background: #4df0a8;
+  box-shadow: 0 0 8px rgba(77, 240, 168, 0.9);
+}
+
+.btn-live.live-error {
+  border-color: rgba(255, 178, 92, 0.72);
+  color: #ffe8cc;
+  background: rgba(96, 58, 18, 0.5);
+}
+
+.btn-live.live-error::before {
+  background: #ffb25c;
+  box-shadow: 0 0 8px rgba(255, 178, 92, 0.85);
 }
 
 /* Bottom-Center Glass Dock */

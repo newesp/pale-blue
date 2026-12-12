@@ -10,6 +10,7 @@ import { AuroraLayer } from './layers/AuroraLayer';
 import { CelestialLayer } from './layers/CelestialLayer';
 import { CloudWeatherLayer } from './layers/CloudWeatherLayer';
 import { EarthSurfaceLayer } from './layers/EarthSurfaceLayer';
+import { DEFAULT_SIM_KP_INDEX } from './services/noaaSpaceWeather';
 import { HudController } from './ui/HudController';
 
 interface LoadedTextures {
@@ -108,6 +109,10 @@ async function bootstrap(): Promise<void> {
     cruiseEnabled: initialPreset.cruiseEnabled,
     activePreset: initialPreset.id,
     hudVisible: true,
+    liveMode: false,
+    kpIndex: DEFAULT_SIM_KP_INDEX,
+    kpObservedAtUtc: null,
+    liveStatus: 'idle',
   };
 
   let engine: PaleBlueEngine | null = null;
@@ -118,6 +123,9 @@ async function bootstrap(): Promise<void> {
     onUtcMinutesChange: (mins) => engine?.setUtcMinutes(mins),
     onToggleCruise: () => {
       engine?.toggleCruise();
+    },
+    onToggleLiveMode: () => {
+      engine?.toggleLiveMode();
     },
     onCycleTimeScale: (scale) => engine?.setTimeScale(scale),
     onToggleHud: () => {

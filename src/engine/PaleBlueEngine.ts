@@ -5,8 +5,9 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { OrbitalCameraController } from '../camera/OrbitalCameraController';
 import { MAX_ALTITUDE_KM, MIN_ALTITUDE_KM } from '../domain/constants';
-import { computeEphemeris } from '../domain/ephemeris';
+import { computeEphemeris, getCurrentUtcSolarClock } from '../domain/ephemeris';
 import { PRESET_REGISTRY } from '../domain/presets';
+import { DEFAULT_SIM_KP_INDEX, fetchLatestNoaaKp } from '../services/noaaSpaceWeather';
 import type {
   CameraPresetId,
   CameraTelemetry,
@@ -26,6 +27,7 @@ export interface PaleBlueEngineOptions {
 const EXPOSURE_SUNLIT = 0.96;
 const EXPOSURE_NIGHT = 1.18;
 const EXPOSURE_ADAPT_RATE = 3.0;
+const NOAA_POLL_INTERVAL_MS = 15 * 60 * 1000;
 
 export class PaleBlueEngine {
   private readonly container: HTMLElement;
@@ -53,6 +55,8 @@ export class PaleBlueEngine {
   private lastTimestampMs: number | null = null;
   private elapsedSec = 0;
   private disposed = false;
+  private noaaPollTimerId: number | null = null;
+  private noaaAbortController: AbortController | null = null;
 
   constructor(options: PaleBlueEngineOptions) {
     this.container = options.container;
@@ -134,8 +138,10 @@ export class PaleBlueEngine {
   applyPreset(id: CameraPresetId): void {
     const preset = PRESET_REGISTRY[id];
     this.state.altitudeKm = preset.altitudeKm;
-    this.state.utcMinutes = preset.utcMinutes;
-    this.state.dayOfYear = preset.dayOfYear;
+    if (!this.state.liveMode) {
+      this.state.utcMinutes = preset.utcMinutes;
+      this.state.dayOfYear = preset.dayOfYear;
+    }
     this.state.cruiseEnabled = preset.cruiseEnabled;
     this.state.activePreset = id;
     this.cameraController.applyPreset(preset);
@@ -149,6 +155,9 @@ export class PaleBlueEngine {
   }
 
   setUtcMinutes(min: number): void {
+    if (this.state.liveMode) {
+      this.setLiveMode(false);
+    }
     this.state.utcMinutes = ((min % 1440) + 1440) % 1440;
   }
 
@@ -159,7 +168,33 @@ export class PaleBlueEngine {
 
   setTimeScale(scale: number): void {
     if (!Number.isFinite(scale) || scale <= 0) return;
+    if (this.state.liveMode && scale !== 1) {
+      this.setLiveMode(false);
+    }
     this.state.timeScale = scale;
+  }
+
+  toggleLiveMode(): boolean {
+    this.setLiveMode(!this.state.liveMode);
+    return this.state.liveMode;
+  }
+
+  setLiveMode(enabled: boolean): void {
+    if (this.state.liveMode === enabled) return;
+
+    this.state.liveMode = enabled;
+    if (enabled) {
+      this.state.timeScale = 1;
+      const clock = getCurrentUtcSolarClock();
+      this.state.dayOfYear = clock.dayOfYear;
+      this.state.utcMinutes = clock.utcMinutes;
+      this.startNoaaPolling();
+    } else {
+      this.stopNoaaPolling();
+      this.state.kpIndex = DEFAULT_SIM_KP_INDEX;
+      this.state.kpObservedAtUtc = null;
+      this.state.liveStatus = 'idle';
+    }
   }
 
   toggleHud(): boolean {
@@ -175,6 +210,7 @@ export class PaleBlueEngine {
     if (this.disposed) return;
     this.disposed = true;
     this.stop();
+    this.stopNoaaPolling();
 
     window.removeEventListener('resize', this.handleResize);
 
@@ -203,12 +239,19 @@ export class PaleBlueEngine {
     const deltaSec = Math.min(Math.max(rawDeltaSec, 0), 0.1);
     this.elapsedSec += deltaSec;
 
-    if (this.state.cruiseEnabled) {
+    let ephemerisUtcMinutes = this.state.utcMinutes;
+    if (this.state.liveMode) {
+      const clock = getCurrentUtcSolarClock();
+      this.state.dayOfYear = clock.dayOfYear;
+      this.state.utcMinutes = clock.utcMinutes;
+      ephemerisUtcMinutes = clock.apparentSolarMinutes;
+    } else if (this.state.cruiseEnabled) {
       this.state.utcMinutes = (this.state.utcMinutes + (deltaSec * this.state.timeScale) / 60) % 1440;
+      ephemerisUtcMinutes = this.state.utcMinutes;
     }
 
     const ephemeris = computeEphemeris(
-      this.state.utcMinutes,
+      ephemerisUtcMinutes,
       this.state.dayOfYear,
       this.ephemerisScratch
     );
@@ -264,4 +307,44 @@ export class PaleBlueEngine {
     this.composer.setSize(width, height);
     this.bloomPass.setSize(width, height);
   };
+
+  private startNoaaPolling(): void {
+    this.stopNoaaPolling();
+    void this.refreshNoaaKp();
+    this.noaaPollTimerId = window.setInterval(() => {
+      void this.refreshNoaaKp();
+    }, NOAA_POLL_INTERVAL_MS);
+  }
+
+  private stopNoaaPolling(): void {
+    if (this.noaaPollTimerId !== null) {
+      window.clearInterval(this.noaaPollTimerId);
+      this.noaaPollTimerId = null;
+    }
+    if (this.noaaAbortController !== null) {
+      this.noaaAbortController.abort();
+      this.noaaAbortController = null;
+    }
+  }
+
+  private async refreshNoaaKp(): Promise<void> {
+    if (this.disposed || !this.state.liveMode) return;
+    this.noaaAbortController?.abort();
+    const controller = new AbortController();
+    this.noaaAbortController = controller;
+    this.state.liveStatus = 'loading';
+
+    try {
+      const reading = await fetchLatestNoaaKp(controller.signal);
+      if (this.disposed || !this.state.liveMode || controller.signal.aborted) return;
+      this.state.kpIndex = reading.kpIndex;
+      this.state.kpObservedAtUtc = reading.observedAtUtc;
+      this.state.liveStatus = 'live';
+    } catch {
+      if (this.disposed || !this.state.liveMode || controller.signal.aborted) return;
+      this.state.kpIndex = DEFAULT_SIM_KP_INDEX;
+      this.state.kpObservedAtUtc = null;
+      this.state.liveStatus = 'error';
+    }
+  }
 }
