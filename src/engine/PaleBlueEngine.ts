@@ -78,7 +78,6 @@ export class PaleBlueEngine {
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
-      logarithmicDepthBuffer: true,
     });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
@@ -216,6 +215,13 @@ export class PaleBlueEngine {
 
     const telemetry = this.cameraController.update(deltaSec, this.state, ephemeris);
     this.state.altitudeKm = telemetry.altitudeKm;
+
+    // Scale near plane proportionally with altitude for full depth precision from LEO to lunar distance
+    const desiredNear = Math.max(0.02, (telemetry.altitudeKm / 1000) * 0.05);
+    if (Math.abs(this.camera.near - desiredNear) / this.camera.near > 0.05) {
+      this.camera.near = desiredNear;
+      this.camera.updateProjectionMatrix();
+    }
 
     // Natural eye adaptation: slightly lower tone exposure when staring at sunlit Earth
     const targetExposure =
