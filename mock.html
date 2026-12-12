@@ -1,0 +1,984 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pale Blue — Overview Effect Mock Outline</title>
+  <style>
+    :root {
+      --bg-space: #02040a;
+      --ink-primary: rgba(240, 246, 255, 0.92);
+      --ink-secondary: rgba(176, 196, 222, 0.68);
+      --ink-muted: rgba(140, 165, 198, 0.44);
+      --panel-bg: rgba(8, 14, 26, 0.62);
+      --panel-border: rgba(148, 190, 255, 0.16);
+      --accent-atmo: #5bb8ff;
+      --accent-aurora: #4df0a8;
+      --accent-terminator: #ff8c42;
+      --font-sans: "Inter", "Noto Sans TC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-space);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Stage: Simulated First-Person Viewport */
+    #stage {
+      position: fixed;
+      inset: 0;
+      cursor: grab;
+      overflow: hidden;
+      background: radial-gradient(circle at 78% 18%, rgba(28, 44, 78, 0.16), transparent 45%), var(--bg-space);
+    }
+
+    #stage:active {
+      cursor: grabbing;
+    }
+
+    /* Dynamic-Exposure Starfield Mock */
+    #stars {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      transition: opacity 0.65s ease;
+    }
+
+    /* Camera Rig (Free-Look Inertia Mock) */
+    #camera-rig {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      will-change: transform;
+      pointer-events: none;
+    }
+
+    /* Schematic Earth Placeholder */
+    #earth-wrap {
+      position: relative;
+      width: 560px;
+      height: 560px;
+      transition: transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+    }
+
+    /* Thin Atmospheric Limb (Rayleigh/Mie Placeholder) */
+    #atmosphere-ring {
+      position: absolute;
+      inset: -14px;
+      border-radius: 50%;
+      background: radial-gradient(
+        circle at 50% 50%,
+        transparent 66%,
+        rgba(91, 184, 255, 0.24) 69%,
+        rgba(120, 205, 255, 0.55) 70.4%,
+        rgba(70, 150, 255, 0.08) 73%,
+        transparent 76%
+      );
+      filter: blur(2px);
+      pointer-events: none;
+    }
+
+    /* Airglow Band Placeholder */
+    #airglow-ring {
+      position: absolute;
+      inset: -22px;
+      border-radius: 50%;
+      border: 1.5px dashed rgba(77, 240, 168, 0.32);
+      opacity: 0.65;
+      pointer-events: none;
+    }
+
+    /* Earth Sphere Core */
+    #earth-body {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 30% 34%, #20528f 0%, #0e2e5c 42%, #061328 74%, #02060f 100%);
+      box-shadow:
+        inset -90px -30px 140px rgba(1, 4, 12, 0.94),
+        inset 18px 10px 44px rgba(130, 205, 255, 0.38),
+        0 0 60px rgba(72, 164, 255, 0.22);
+    }
+
+    /* Wireframe Latitude / Longitude Grid */
+    #earth-grid {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background-image:
+        repeating-linear-gradient(0deg, transparent, transparent 44px, rgba(160, 210, 255, 0.08) 45px),
+        repeating-linear-gradient(90deg, transparent, transparent 44px, rgba(160, 210, 255, 0.08) 45px);
+      opacity: 0.7;
+      transition: opacity 0.35s ease;
+    }
+
+    /* Schematic Cloud Swirl Band */
+    #cloud-layer {
+      position: absolute;
+      inset: -8%;
+      border-radius: 50%;
+      background:
+        radial-gradient(ellipse 46% 18% at 38% 36%, rgba(255, 255, 255, 0.26), transparent 72%),
+        radial-gradient(ellipse 52% 14% at 62% 58%, rgba(255, 255, 255, 0.18), transparent 74%),
+        radial-gradient(ellipse 30% 10% at 28% 64%, rgba(255, 255, 255, 0.16), transparent 70%);
+      filter: blur(8px);
+      animation: cloudDrift 48s linear infinite;
+    }
+
+    @keyframes cloudDrift {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    /* Terminator (Day / Night Boundary + Sunset Band) */
+    #terminator {
+      position: absolute;
+      inset: -10%;
+      background: linear-gradient(
+        102deg,
+        transparent 38%,
+        rgba(255, 140, 66, 0.24) 48%,
+        rgba(5, 10, 22, 0.78) 55%,
+        rgba(2, 5, 12, 0.96) 72%
+      );
+      transition: transform 0.35s ease;
+    }
+
+    /* Night City Lights Placeholder */
+    #city-lights {
+      position: absolute;
+      inset: 0;
+      background-image:
+        radial-gradient(1.5px 1.5px at 66% 38%, rgba(255, 210, 130, 0.85), transparent),
+        radial-gradient(2px 2px at 72% 42%, rgba(255, 198, 110, 0.8), transparent),
+        radial-gradient(1.5px 1.5px at 76% 46%, rgba(255, 210, 130, 0.7), transparent),
+        radial-gradient(2px 2px at 68% 52%, rgba(255, 198, 110, 0.75), transparent),
+        radial-gradient(1.5px 1.5px at 80% 56%, rgba(255, 210, 130, 0.65), transparent),
+        radial-gradient(1.5px 1.5px at 63% 62%, rgba(255, 198, 110, 0.6), transparent);
+      opacity: 0.9;
+    }
+
+    /* Aurora Oval Placeholder */
+    #aurora-oval {
+      position: absolute;
+      top: 5%;
+      left: 30%;
+      width: 40%;
+      height: 14%;
+      border-radius: 50%;
+      border: 2px solid rgba(77, 240, 168, 0.75);
+      box-shadow:
+        0 0 18px rgba(77, 240, 168, 0.6),
+        inset 0 0 14px rgba(168, 92, 255, 0.45);
+      filter: blur(1.2px);
+      transform: rotate(-10deg);
+      opacity: 0.8;
+      animation: auroraPulse 5s ease-in-out infinite alternate;
+    }
+
+    @keyframes auroraPulse {
+      from { opacity: 0.45; transform: rotate(-10deg) scaleX(0.96); }
+      to { opacity: 0.95; transform: rotate(-8deg) scaleX(1.04); }
+    }
+
+    /* Outline Callout Pins */
+    #annotations {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      transition: opacity 0.3s ease;
+    }
+
+    body.hide-annotations #annotations,
+    body.hide-annotations #earth-grid,
+    body.hide-annotations #airglow-ring {
+      opacity: 0;
+    }
+
+    .callout {
+      position: absolute;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      letter-spacing: 0.03em;
+      color: var(--ink-primary);
+      background: rgba(6, 12, 24, 0.76);
+      border: 1px solid var(--panel-border);
+      padding: 5px 9px;
+      border-radius: 6px;
+      backdrop-filter: blur(8px);
+      white-space: nowrap;
+    }
+
+    .callout .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .callout small {
+      color: var(--ink-secondary);
+      margin-left: 4px;
+    }
+
+    /* HUD Layer */
+    .hud {
+      position: fixed;
+      z-index: 10;
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+
+    body.hud-hidden .hud:not(#restore-pill) {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(6px);
+    }
+
+    /* Top-Left Telemetry */
+    #telemetry {
+      top: 20px;
+      left: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+
+    .brand h1 {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+    }
+
+    .badge {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--accent-atmo);
+      border: 1px solid rgba(91, 184, 255, 0.35);
+      padding: 2px 6px;
+      border-radius: 4px;
+      letter-spacing: 0.06em;
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(2, auto);
+      gap: 6px 18px;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      padding: 10px 14px;
+      border-radius: 10px;
+      backdrop-filter: blur(12px);
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+
+    .metric-label {
+      display: block;
+      font-size: 10px;
+      color: var(--ink-muted);
+      font-family: var(--font-sans);
+      margin-bottom: 2px;
+    }
+
+    /* Top-Right Utility Bar */
+    #top-actions {
+      top: 20px;
+      right: 24px;
+      display: flex;
+      gap: 8px;
+    }
+
+    .btn {
+      appearance: none;
+      background: var(--panel-bg);
+      color: var(--ink-primary);
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      backdrop-filter: blur(12px);
+      transition: background 0.2s, border-color 0.2s, color 0.2s;
+    }
+
+    .btn:hover {
+      background: rgba(24, 42, 74, 0.72);
+      border-color: rgba(148, 190, 255, 0.42);
+    }
+
+    .btn.active {
+      border-color: rgba(91, 184, 255, 0.72);
+      color: #cfeaff;
+      background: rgba(30, 68, 118, 0.48);
+    }
+
+    /* Right Outline Spec Drawer */
+    #outline-drawer {
+      top: 68px;
+      right: 24px;
+      width: 300px;
+      max-height: calc(100vh - 210px);
+      overflow-y: auto;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      backdrop-filter: blur(14px);
+      font-size: 12px;
+      line-height: 1.55;
+    }
+
+    #outline-drawer.collapsed {
+      display: none;
+    }
+
+    #outline-drawer h2 {
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--accent-atmo);
+      margin-bottom: 8px;
+    }
+
+    .spec-group {
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(148, 190, 255, 0.1);
+    }
+
+    .spec-group:last-child {
+      border-bottom: none;
+      margin-bottom: 0;
+      padding-bottom: 0;
+    }
+
+    .spec-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      color: var(--ink-secondary);
+    }
+
+    .spec-list strong {
+      color: var(--ink-primary);
+      font-weight: 500;
+    }
+
+    /* Bottom Dock */
+    #bottom-dock {
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(760px, calc(100vw - 32px));
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 14px;
+      padding: 12px 16px;
+      backdrop-filter: blur(14px);
+    }
+
+    body.hud-hidden #bottom-dock {
+      transform: translate(-50%, 10px);
+    }
+
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      justify-content: center;
+    }
+
+    .presets .btn {
+      padding: 5px 10px;
+      font-size: 12px;
+      border-radius: 999px;
+    }
+
+    .sliders {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--ink-secondary);
+    }
+
+    .slider-head {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent-atmo);
+      cursor: pointer;
+    }
+
+    .hint-bar {
+      text-align: center;
+      font-size: 11px;
+      color: var(--ink-muted);
+      letter-spacing: 0.02em;
+    }
+
+    /* Minimal Restore Pill When HUD Is Hidden */
+    #restore-pill {
+      bottom: 18px;
+      right: 24px;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    body.hud-hidden #restore-pill {
+      opacity: 0.72;
+      pointer-events: auto;
+    }
+
+    @media (max-width: 720px) {
+      .sliders { grid-template-columns: 1fr; }
+      #outline-drawer { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Simulated WebGL Viewport -->
+  <main id="stage" aria-label="First-person orbital viewport mock">
+    <canvas id="stars"></canvas>
+
+    <div id="camera-rig">
+      <div id="earth-wrap">
+        <div id="airglow-ring"></div>
+        <div id="atmosphere-ring"></div>
+
+        <div id="earth-body">
+          <div id="earth-grid"></div>
+          <div id="cloud-layer"></div>
+          <div id="terminator"></div>
+          <div id="city-lights"></div>
+          <div id="aurora-oval"></div>
+        </div>
+
+        <!-- Layer Architecture Outline Callouts -->
+        <div id="annotations">
+          <div class="callout" style="top: 3%; left: 60%;">
+            <span class="dot" style="background: var(--accent-aurora);"></span>
+            L4 極光層 <small>地磁橢圓 100–300 km</small>
+          </div>
+          <div class="callout" style="top: 18%; left: -24%;">
+            <span class="dot" style="background: var(--accent-atmo);"></span>
+            L3 大氣與氣輝 <small>Rayleigh / Mie + 氣輝</small>
+          </div>
+          <div class="callout" style="top: 44%; left: -22%;">
+            <span class="dot" style="background: #ffffff;"></span>
+            L2 雲層與天氣 <small>高解析雲殼 + 雲影 + 閃電</small>
+          </div>
+          <div class="callout" style="top: 56%; left: 66%;">
+            <span class="dot" style="background: var(--accent-terminator);"></span>
+            L1 地表層 <small>Blue Marble + 海面高光 + 夜燈</small>
+          </div>
+          <div class="callout" style="top: -12%; left: -12%;">
+            <span class="dot" style="background: #cfd8ff;"></span>
+            L5 星空與星曆 <small>Hipparcos + 自動曝光</small>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- HUD: Top-Left Telemetry -->
+  <header id="telemetry" class="hud">
+    <div class="brand">
+      <h1>Pale Blue</h1>
+      <span class="badge">MOCK OUTLINE</span>
+    </div>
+    <div class="metrics">
+      <div>
+        <span class="metric-label">軌道高度</span>
+        <span id="val-alt">408 km (LEO)</span>
+      </div>
+      <div>
+        <span class="metric-label">軌道速度</span>
+        <span id="val-vel">7.66 km/s</span>
+      </div>
+      <div>
+        <span class="metric-label">星下點座標</span>
+        <span id="val-coord">25.0°N, 121.5°E</span>
+      </div>
+      <div>
+        <span class="metric-label">模擬時間 (UTC)</span>
+        <span id="val-time">14:20 UTC</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- HUD: Top-Right Toggles -->
+  <nav id="top-actions" class="hud">
+    <button id="btn-cruise" class="btn active" type="button">軌道巡航：開</button>
+    <button id="btn-outline" class="btn active" type="button">架構標註 [O]</button>
+    <button id="btn-spec" class="btn active" type="button">規格大綱</button>
+    <button id="btn-hud" class="btn" type="button">純淨視角 [H]</button>
+  </nav>
+
+  <!-- HUD: Right Spec Outline Drawer -->
+  <aside id="outline-drawer" class="hud">
+    <div class="spec-group">
+      <h2>已確認範圍</h2>
+      <ul class="spec-list">
+        <li><strong>視角高度</strong>：250 km 近地軌道至月球距離</li>
+        <li><strong>素材策略</strong>：精選高解析靜態貼圖＋程序化動態</li>
+        <li><strong>操控模型</strong>：軌道巡航＋自由轉頭＋高度縮放</li>
+      </ul>
+    </div>
+    <div class="spec-group">
+      <h2>渲染分層骨架</h2>
+      <ul class="spec-list">
+        <li><strong>L1 地表</strong>：8K/16K 日夜圖、海面 GGX 高光、法線</li>
+        <li><strong>L2 雲層</strong>：獨立雲殼、地表投影雲影、夜面閃電</li>
+        <li><strong>L3 大氣</strong>：100 km 散射著色器、晨昏晚霞、氣輝</li>
+        <li><strong>L4 極光</strong>：南北地磁極光幕與垂直色階</li>
+        <li><strong>L5 星空</strong>：真實星表、太陽位置、自動曝光</li>
+      </ul>
+    </div>
+    <div class="spec-group">
+      <h2>實作階段</h2>
+      <ul class="spec-list">
+        <li><strong>P1</strong>：真比例地球＋軌道相機＋HDR</li>
+        <li><strong>P2</strong>：物理大氣＋雲層雲影＋自動曝光</li>
+        <li><strong>P3</strong>：極光＋氣輝＋閃電＋真實星空</li>
+        <li><strong>P4</strong>：預設觀測點＋極簡 HUD＋環境音</li>
+      </ul>
+    </div>
+  </aside>
+
+  <!-- HUD: Bottom Control Dock -->
+  <footer id="bottom-dock" class="hud">
+    <div class="presets">
+      <button class="btn active" data-preset="leo" type="button">LEO 軌道巡航</button>
+      <button class="btn" data-preset="terminator" type="button">晨昏線日出</button>
+      <button class="btn" data-preset="aurora" type="button">極光飛越</button>
+      <button class="btn" data-preset="geo" type="button">同步軌道全景</button>
+      <button class="btn" data-preset="pbd" type="button">黯淡藍點</button>
+    </div>
+
+    <div class="sliders">
+      <label class="slider-row">
+        <span class="slider-head">
+          <span>高度縮放 (250 km — 384,400 km)</span>
+          <span id="slider-alt-label">408 km</span>
+        </span>
+        <input id="slider-alt" type="range" min="0" max="1000" value="68" />
+      </label>
+
+      <label class="slider-row">
+        <span class="slider-head">
+          <span>時間 / 晝夜相位</span>
+          <span id="slider-time-label">14:20 UTC</span>
+        </span>
+        <input id="slider-time" type="range" min="0" max="1440" value="860" />
+      </label>
+    </div>
+
+    <div class="hint-bar">
+      拖曳畫面：自由轉頭（慣性模擬） · 滾輪：高度縮放 · 空白鍵：暫停巡航 · O：標註開關 · H：純淨總觀視角
+    </div>
+  </footer>
+
+  <!-- Restore Pill -->
+  <button id="restore-pill" class="hud btn" type="button">顯示介面 [H]</button>
+
+  <script>
+    // Minimal Mock Interaction Only (No WebGL Implementation)
+    const stage = document.getElementById('stage');
+    const starsEl = document.getElementById('stars');
+    const cameraRig = document.getElementById('camera-rig');
+    const earthWrap = document.getElementById('earth-wrap');
+    const terminatorEl = document.getElementById('terminator');
+    const auroraEl = document.getElementById('aurora-oval');
+
+    const valAlt = document.getElementById('val-alt');
+    const valVel = document.getElementById('val-vel');
+    const valCoord = document.getElementById('val-coord');
+    const valTime = document.getElementById('val-time');
+    const sliderAlt = document.getElementById('slider-alt');
+    const sliderAltLabel = document.getElementById('slider-alt-label');
+    const sliderTime = document.getElementById('slider-time');
+    const sliderTimeLabel = document.getElementById('slider-time-label');
+
+    const btnCruise = document.getElementById('btn-cruise');
+    const btnOutline = document.getElementById('btn-outline');
+    const btnSpec = document.getElementById('btn-spec');
+    const btnHud = document.getElementById('btn-hud');
+    const restorePill = document.getElementById('restore-pill');
+    const outlineDrawer = document.getElementById('outline-drawer');
+    const presetButtons = Array.from(document.querySelectorAll('[data-preset]'));
+
+    // High-Fidelity Procedural Starfield + Milky Way Band (Canvas2D Mock)
+    function renderRealisticStarfield() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.ceil(window.innerWidth * 1.16);
+      const h = Math.ceil(window.innerHeight * 1.16);
+      starsEl.width = Math.floor(w * dpr);
+      starsEl.height = Math.floor(h * dpr);
+      starsEl.style.width = `${w}px`;
+      starsEl.style.height = `${h}px`;
+      starsEl.style.left = `${-(w - window.innerWidth) / 2}px`;
+      starsEl.style.top = `${-(h - window.innerHeight) / 2}px`;
+
+      const ctx = starsEl.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      // Deterministic PRNG for stable sky across resizes
+      let seed = 421987;
+      const rand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+
+      // 1. Subtle tilted Milky Way galactic glow & dust wisps
+      ctx.save();
+      ctx.translate(w * 0.52, h * 0.44);
+      ctx.rotate(-0.48);
+
+      const bandGrad = ctx.createLinearGradient(0, -h * 0.24, 0, h * 0.24);
+      bandGrad.addColorStop(0.0, 'rgba(30, 48, 86, 0)');
+      bandGrad.addColorStop(0.28, 'rgba(56, 82, 134, 0.08)');
+      bandGrad.addColorStop(0.46, 'rgba(138, 162, 212, 0.14)');
+      bandGrad.addColorStop(0.52, 'rgba(182, 174, 198, 0.16)');
+      bandGrad.addColorStop(0.60, 'rgba(98, 122, 174, 0.10)');
+      bandGrad.addColorStop(1.0, 'rgba(20, 34, 64, 0)');
+      ctx.fillStyle = bandGrad;
+      ctx.fillRect(-w, -h * 0.24, w * 2, h * 0.48);
+
+      // Layered star clouds along the galactic plane
+      for (let i = 0; i < 42; i++) {
+        const cx = (rand() - 0.5) * w * 1.4;
+        const cy = (rand() - 0.5) * h * 0.16;
+        const rad = 45 + rand() * 140;
+        const warm = rand() > 0.55;
+        const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+        g.addColorStop(0, warm ? 'rgba(210, 192, 172, 0.055)' : 'rgba(128, 168, 232, 0.055)');
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Dark interstellar dust rift cutting through Milky Way core
+      for (let i = 0; i < 24; i++) {
+        const cx = (rand() - 0.5) * w * 1.25;
+        const cy = (rand() - 0.5) * h * 0.055;
+        const rx = 30 + rand() * 90;
+        const ry = 8 + rand() * 24;
+        const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx);
+        g.addColorStop(0, 'rgba(2, 4, 10, 0.48)');
+        g.addColorStop(1, 'rgba(2, 4, 10, 0)');
+        ctx.fillStyle = g;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(1, ry / rx);
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+
+      // Blackbody B-V spectral palette (O/B blue, A white, F/G cream, K/M amber)
+      const SPECTRAL = [
+        [155, 192, 255],
+        [188, 214, 255],
+        [232, 240, 255],
+        [255, 248, 236],
+        [255, 224, 178],
+        [255, 192, 138]
+      ];
+      const pickSpectral = () => {
+        const p = rand();
+        if (p < 0.14) return SPECTRAL[0];
+        if (p < 0.34) return SPECTRAL[1];
+        if (p < 0.62) return SPECTRAL[2];
+        if (p < 0.80) return SPECTRAL[3];
+        if (p < 0.93) return SPECTRAL[4];
+        return SPECTRAL[5];
+      };
+
+      // 2. Dense faint Milky Way field stars concentrated near the galactic plane
+      const cosR = Math.cos(-0.48);
+      const sinR = Math.sin(-0.48);
+      for (let i = 0; i < 1600; i++) {
+        const u = (rand() - 0.5) * w * 1.35;
+        const gauss = ((rand() + rand() + rand()) / 3 - 0.5) * h * 0.42;
+        const x = w * 0.52 + u * cosR - gauss * sinR;
+        const y = h * 0.44 + u * sinR + gauss * cosR;
+        if (x < 0 || x > w || y < 0 || y > h) continue;
+        const [r, g, b] = pickSpectral();
+        const alpha = 0.08 + Math.pow(rand(), 3) * 0.55;
+        const radius = 0.35 + Math.pow(rand(), 4) * 0.85;
+        ctx.fillStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 3. All-sky stars with realistic power-law magnitude distribution
+      for (let i = 0; i < 1200; i++) {
+        const x = rand() * w;
+        const y = rand() * h;
+        const mag = Math.pow(rand(), 5.2); // mostly faint, few bright
+        const [r, g, b] = pickSpectral();
+        const radius = 0.4 + mag * 1.9;
+        const alpha = 0.16 + mag * 0.84;
+
+        if (mag > 0.42) {
+          const haloR = radius * (4.5 + mag * 5);
+          const halo = ctx.createRadialGradient(x, y, 0, x, y, haloR);
+          halo.addColorStop(0, `rgba(${r},${g},${b},${(0.45 * alpha).toFixed(3)})`);
+          halo.addColorStop(0.35, `rgba(${r},${g},${b},${(0.14 * alpha).toFixed(3)})`);
+          halo.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = halo;
+          ctx.beginPath();
+          ctx.arc(x, y, haloR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Subtle optical diffraction cross on the very brightest stars
+        if (mag > 0.78) {
+          ctx.strokeStyle = `rgba(${r},${g},${b},0.28)`;
+          ctx.lineWidth = 0.7;
+          const spike = radius * 7.5;
+          ctx.beginPath();
+          ctx.moveTo(x - spike, y);
+          ctx.lineTo(x + spike, y);
+          ctx.moveTo(x, y - spike);
+          ctx.lineTo(x, y + spike);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    renderRealisticStarfield();
+    window.addEventListener('resize', renderRealisticStarfield);
+
+    const PRESETS = {
+      leo:        { slider: 68,   time: 860,  offsetY: 36, aurora: 0.55 },
+      terminator: { slider: 36,   time: 420,  offsetY: 42, aurora: 0.40 },
+      aurora:     { slider: 82,   time: 1260, offsetY: 22, aurora: 1.00 },
+      geo:        { slider: 676,  time: 720,  offsetY: 0,  aurora: 0.65 },
+      pbd:        { slider: 1000, time: 600,  offsetY: 0,  aurora: 0.00 }
+    };
+
+    const state = {
+      cruise: true,
+      lon: 121.5,
+      lat: 25.0,
+      lookX: 0,
+      lookY: 0,
+      targetLookX: 0,
+      targetLookY: 0,
+      dragging: false,
+      lastX: 0,
+      lastY: 0,
+      presetOffsetY: 36
+    };
+
+    // Logarithmic altitude mapping: 0 -> 250 km, 1000 -> 384,400 km
+    function sliderToKm(v) {
+      const minLog = Math.log10(250);
+      const maxLog = Math.log10(384400);
+      return Math.round(Math.pow(10, minLog + (v / 1000) * (maxLog - minLog)));
+    }
+
+    function orbitalSpeedKmS(altKm) {
+      const mu = 398600.4418;
+      const r = 6371 + altKm;
+      return Math.sqrt(mu / r);
+    }
+
+    function updateAltitudeVisuals() {
+      const v = Number(sliderAlt.value);
+      const km = sliderToKm(v);
+      const regime = km < 2000 ? 'LEO' : km < 35000 ? 'MEO' : km < 40000 ? 'GEO' : 'DEEP';
+      const formattedKm = `${km.toLocaleString()} km`;
+
+      valAlt.textContent = `${formattedKm} (${regime})`;
+      sliderAltLabel.textContent = formattedKm;
+      valVel.textContent = `${orbitalSpeedKmS(km).toFixed(2)} km/s`;
+
+      // Apparent angular scale mock
+      const t = v / 1000;
+      const scale = Math.max(0.06, 2.35 * Math.pow(1 - t, 2.2) + 0.06);
+      const shiftY = Math.max(0, (1 - t * 2.2)) * state.presetOffsetY;
+      earthWrap.style.transform = `translateY(${shiftY}%) scale(${scale.toFixed(3)})`;
+
+      // Dynamic exposure mock: brighter Earth dims stars
+      starsEl.style.opacity = (0.28 + t * 0.72).toFixed(2);
+    }
+
+    function updateTimeVisuals() {
+      const mins = Number(sliderTime.value);
+      const hh = String(Math.floor(mins / 60) % 24).padStart(2, '0');
+      const mm = String(mins % 60).padStart(2, '0');
+      const label = `${hh}:${mm} UTC`;
+      valTime.textContent = label;
+      sliderTimeLabel.textContent = label;
+
+      const shiftPct = ((mins / 1440) - 0.5) * 65;
+      terminatorEl.style.transform = `translateX(${shiftPct.toFixed(1)}%)`;
+    }
+
+    function applyPreset(name) {
+      const p = PRESETS[name];
+      if (!p) return;
+      sliderAlt.value = p.slider;
+      sliderTime.value = p.time;
+      state.presetOffsetY = p.offsetY;
+      auroraEl.style.opacity = p.aurora;
+      state.targetLookX = 0;
+      state.targetLookY = 0;
+
+      presetButtons.forEach((b) => b.classList.toggle('active', b.dataset.preset === name));
+      updateAltitudeVisuals();
+      updateTimeVisuals();
+    }
+
+    // Events
+    sliderAlt.addEventListener('input', () => {
+      presetButtons.forEach((b) => b.classList.remove('active'));
+      updateAltitudeVisuals();
+    });
+
+    sliderTime.addEventListener('input', updateTimeVisuals);
+
+    presetButtons.forEach((btn) => {
+      btn.addEventListener('click', () => applyPreset(btn.dataset.preset));
+    });
+
+    stage.addEventListener('pointerdown', (e) => {
+      state.dragging = true;
+      state.lastX = e.clientX;
+      state.lastY = e.clientY;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!state.dragging) return;
+      state.targetLookX = Math.max(-180, Math.min(180, state.targetLookX + (e.clientX - state.lastX) * 0.65));
+      state.targetLookY = Math.max(-120, Math.min(120, state.targetLookY + (e.clientY - state.lastY) * 0.65));
+      state.lastX = e.clientX;
+      state.lastY = e.clientY;
+    });
+
+    window.addEventListener('pointerup', () => { state.dragging = false; });
+
+    stage.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const next = Math.max(0, Math.min(1000, Number(sliderAlt.value) + Math.sign(e.deltaY) * 26));
+      sliderAlt.value = next;
+      presetButtons.forEach((b) => b.classList.remove('active'));
+      updateAltitudeVisuals();
+    }, { passive: false });
+
+    function toggleCruise() {
+      state.cruise = !state.cruise;
+      btnCruise.classList.toggle('active', state.cruise);
+      btnCruise.textContent = `軌道巡航：${state.cruise ? '開' : '停'}`;
+    }
+
+    function toggleHud() {
+      document.body.classList.toggle('hud-hidden');
+    }
+
+    function toggleOutline() {
+      const hidden = document.body.classList.toggle('hide-annotations');
+      btnOutline.classList.toggle('active', !hidden);
+    }
+
+    btnCruise.addEventListener('click', toggleCruise);
+    btnHud.addEventListener('click', toggleHud);
+    restorePill.addEventListener('click', toggleHud);
+    btnOutline.addEventListener('click', toggleOutline);
+    btnSpec.addEventListener('click', () => {
+      const collapsed = outlineDrawer.classList.toggle('collapsed');
+      btnSpec.classList.toggle('active', !collapsed);
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT') return;
+      if (e.code === 'KeyH') toggleHud();
+      if (e.code === 'KeyO') toggleOutline();
+      if (e.code === 'Space') {
+        e.preventDefault();
+        toggleCruise();
+      }
+    });
+
+    // Smooth camera inertia & orbital telemetry tick
+    function tick() {
+      state.lookX += (state.targetLookX - state.lookX) * 0.08;
+      state.lookY += (state.targetLookY - state.lookY) * 0.08;
+      cameraRig.style.transform = `translate3d(${state.lookX.toFixed(1)}px, ${state.lookY.toFixed(1)}px, 0)`;
+      starsEl.style.transform = `translate3d(${(state.lookX * 0.18).toFixed(1)}px, ${(state.lookY * 0.18).toFixed(1)}px, 0)`;
+
+      if (state.cruise) {
+        state.lon = ((state.lon + 0.04 + 180) % 360) - 180;
+        state.lat = 51.6 * Math.sin((state.lon * Math.PI) / 180);
+        const ns = state.lat >= 0 ? 'N' : 'S';
+        const ew = state.lon >= 0 ? 'E' : 'W';
+        valCoord.textContent = `${Math.abs(state.lat).toFixed(1)}°${ns}, ${Math.abs(state.lon).toFixed(1)}°${ew}`;
+      }
+      requestAnimationFrame(tick);
+    }
+
+    updateAltitudeVisuals();
+    updateTimeVisuals();
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
