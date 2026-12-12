@@ -385,9 +385,10 @@ export class OrbitalCameraController {
     this.lastPointerX = event.clientX;
     this.lastPointerY = event.clientY;
 
-    this.targetLookYawRad -= dx * LOOK_SENSITIVITY_RAD_PER_PX;
+    // Grab-to-pan feel: dragging right/down moves Earth right/down on screen
+    this.targetLookYawRad += dx * LOOK_SENSITIVITY_RAD_PER_PX;
     this.targetLookPitchRad = clamp(
-      this.targetLookPitchRad - dy * LOOK_SENSITIVITY_RAD_PER_PX,
+      this.targetLookPitchRad + dy * LOOK_SENSITIVITY_RAD_PER_PX,
       -MAX_LOOK_PITCH_RAD,
       MAX_LOOK_PITCH_RAD
     );
