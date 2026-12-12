@@ -240,14 +240,14 @@ void main() {
   gl_Position = projectionMatrix * mvPosition;
 
   // Compress astronomical Pogson scale for HDR orbital photography
-  float baseFlux = pow(2.512, (2.2 - aMag) * 0.56);
+  float baseFlux = pow(2.512, (2.75 - aMag) * 0.56);
   float shimmer = 1.0 + 0.03 * sin(uTime * (1.4 + aSeed * 2.1) + aSeed * 62.8318);
   vBrightness = baseFlux * shimmer * uStarExposure;
   vColor = aColor;
   vMag = aMag;
 
-  // Give bright stars pixel room for a delicate diffraction cross; keep faint stars pinpoints
-  float sizePx = mix(1.45, 5.2, clamp((7.6 - aMag) / 6.3, 0.0, 1.0));
+  // Give bright stars pixel room for a delicate diffraction cross; keep faint stars crisp pinpoints
+  float sizePx = mix(1.55, 5.2, clamp((7.6 - aMag) / 6.3, 0.0, 1.0));
   if (aMag < 1.3) {
     float brightBoost = clamp((1.3 - aMag) / 2.8, 0.0, 1.0);
     sizePx = mix(6.5, 22.0, brightBoost);

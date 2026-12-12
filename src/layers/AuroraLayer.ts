@@ -72,6 +72,7 @@ const AURORA_FRAGMENT_SHADER = /* glsl */ `
 uniform float uTime;
 uniform vec3 uSunDirection;
 uniform float uStarExposure;
+uniform float uAltitudeKm;
 
 varying vec2 vUv;
 varying float vPhi;
@@ -208,8 +209,12 @@ void main() {
   float absNdotV = abs(dot(normalize(vWorldNormal), viewDir));
   float viewWeight = mix(1.22, 0.62, smoothstep(0.08, 0.88, absNdotV));
 
-  float exposureScale = mix(0.68, 1.25, clamp((uStarExposure - 0.8) / 2.2, 0.0, 1.0));
-  float intensity = verticalProfile * arcMask * rays * vRibbonIntensity * dayNightFactor * viewWeight * exposureScale * 0.72;
+  // Attenuate cleanly at GEO and fade out in deep space to avoid sub-pixel rim aliasing
+  float altScale = mix(1.0, 0.32, smoothstep(3000.0, 35000.0, uAltitudeKm));
+  altScale *= 1.0 - smoothstep(45000.0, 110000.0, uAltitudeKm);
+
+  float exposureScale = mix(0.68, 1.25, clamp((uStarExposure - 0.5) / 1.0, 0.0, 1.0));
+  float intensity = verticalProfile * arcMask * rays * vRibbonIntensity * dayNightFactor * viewWeight * exposureScale * altScale * 0.72;
 
   gl_FragColor = vec4(spectrum * intensity, 1.0);
 }
@@ -340,6 +345,7 @@ export class AuroraLayer implements SceneLayer {
     uTime: { value: 0.0 },
     uSunDirection: { value: new THREE.Vector3(1, 0, 0) },
     uStarExposure: { value: 1.0 },
+    uAltitudeKm: { value: 408.0 },
   };
 
   constructor() {
@@ -380,6 +386,7 @@ export class AuroraLayer implements SceneLayer {
     this.uniforms.uTime.value = frame.elapsedSec;
     this.uniforms.uSunDirection.value.copy(frame.ephemeris.sunDirection);
     this.uniforms.uStarExposure.value = frame.telemetry.starExposure;
+    this.uniforms.uAltitudeKm.value = frame.telemetry.altitudeKm;
   }
 
   public dispose(): void {

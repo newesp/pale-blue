@@ -18,13 +18,13 @@ export const PRESET_REGISTRY = {
     id: 'terminator',
     label: '晨昏線日出',
     altitudeKm: 340,
-    orbitPhaseRad: 1.48,
-    inclinationDeg: 51.64,
-    ascendingNodeDeg: -14,
-    lookPitchRad: -0.18,
-    lookYawRad: 0.35,
-    utcMinutes: 585, // Grazing sunrise terminator across Europe/Africa
-    dayOfYear: 172,
+    orbitPhaseRad: -1.68,
+    inclinationDeg: 42.0,
+    ascendingNodeDeg: 0,
+    lookPitchRad: -0.05,
+    lookYawRad: 0.0,
+    utcMinutes: 360, // Flying directly across the golden sunrise terminator into the rising Sun
+    dayOfYear: 80,
     cruiseEnabled: true,
   },
   aurora: {

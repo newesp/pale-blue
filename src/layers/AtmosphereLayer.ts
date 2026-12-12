@@ -35,7 +35,7 @@ const vec3 BETA_RAYLEIGH = vec3(5.5, 13.0, 28.4);
 const vec3 BETA_MIE = vec3(21.0);
 const vec3 BETA_OZONE = vec3(0.65, 1.88, 0.085);
 const float MIE_G = 0.78;
-const float SUN_INTENSITY = 24.0;
+const float SUN_INTENSITY = 17.5;
 
 const int PRIMARY_STEPS = 12;
 const int LIGHT_STEPS = 6;
@@ -144,16 +144,16 @@ void main() {
     totalMie * BETA_MIE * phaseM
   );
 
-  // Smoothly temper straight-down nadir aerial haze while keeping the grazing limb at full radiance
+  // Smoothly temper straight-down nadir aerial haze while keeping the grazing limb vibrant azure
   if (hitEarth) {
     vec3 hitPos = ro + rd * tEnd;
     float cosView = max(0.0, dot(normalize(hitPos), -rd));
-    float discFactor = mix(1.0, 0.36, smoothstep(0.0, 0.42, cosView));
+    float discFactor = mix(0.84, 0.24, smoothstep(0.0, 0.45, cosView));
     scatter *= discFactor;
   }
 
-  // Gentle HDR shoulder to prevent harsh clipping during grazing solar Mie glare
-  scatter = scatter / (1.0 + scatter * 0.12);
+  // Gentle HDR shoulder to prevent harsh whiteout near bright clouds & grazing solar Mie glare
+  scatter = scatter / (1.0 + scatter * 0.24);
 
   gl_FragColor = vec4(max(scatter, vec3(0.0)), 1.0);
 }
@@ -174,12 +174,18 @@ void main() {
 const AIRGLOW_FRAGMENT_SHADER = /* glsl */ `
 uniform vec3 uSunDirection;
 uniform float uStarExposure;
+uniform float uAltitudeKm;
 uniform float uTime;
 
 varying vec3 vWorldNormal;
 varying vec3 vWorldPos;
 
 void main() {
+  // Physically, 95 km atomic-oxygen airglow is an ultra-thin LEO horizon veil;
+  // fade it smoothly out above LEO so GEO and deep-space views have no green rim artifact.
+  float altFade = 1.0 - smoothstep(1200.0, 6500.0, uAltitudeKm);
+  if (altFade <= 0.001) discard;
+
   vec3 N = normalize(vWorldNormal);
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 sunDir = normalize(uSunDirection);
@@ -188,22 +194,22 @@ void main() {
 
   // Sharply peaked emission along the 95 km grazing limb, fading smoothly at the silhouette edge
   float outerSoft = smoothstep(0.0, 0.095, ndv);
-  float innerFalloff = pow(1.0 - ndv, 8.5);
-  float limbPeak = outerSoft * innerFalloff * 2.35;
+  float innerFalloff = pow(1.0 - ndv, 9.5);
+  float limbPeak = outerSoft * innerFalloff * 2.1;
 
   // Mask strictly to night and deep-twilight hemisphere
   float sunDot = dot(N, sunDir);
-  float nightMask = smoothstep(0.08, -0.22, sunDot);
+  float nightMask = smoothstep(0.06, -0.24, sunDot);
 
   // Subtle mesopause gravity-wave modulation
   float wave = 0.86 + 0.14 * sin(N.x * 19.0 + uTime * 0.15) * cos(N.z * 17.0 - uTime * 0.11);
 
   // Gentle scaling with camera dark-adaptation exposure
-  float exposureScale = mix(0.28, 1.0, clamp((uStarExposure - 0.8) / 2.2, 0.0, 1.0));
+  float exposureScale = mix(0.25, 1.0, clamp((uStarExposure - 0.6) / 1.0, 0.0, 1.0));
 
   // 557.7 nm atomic oxygen emerald-green emission
   vec3 airglowColor = vec3(0.18, 0.94, 0.50);
-  vec3 finalColor = airglowColor * limbPeak * nightMask * wave * exposureScale * 0.62;
+  vec3 finalColor = airglowColor * limbPeak * nightMask * wave * exposureScale * altFade * 0.36;
 
   gl_FragColor = vec4(finalColor, 1.0);
 }
@@ -226,6 +232,7 @@ export class AtmosphereLayer implements SceneLayer {
   private readonly airglowUniforms = {
     uSunDirection: { value: new THREE.Vector3(1, 0, 0) },
     uStarExposure: { value: 1.0 },
+    uAltitudeKm: { value: 408.0 },
     uTime: { value: 0.0 },
   };
 
@@ -270,6 +277,7 @@ export class AtmosphereLayer implements SceneLayer {
     this.atmoUniforms.uSunDirection.value.copy(frame.ephemeris.sunDirection);
     this.airglowUniforms.uSunDirection.value.copy(frame.ephemeris.sunDirection);
     this.airglowUniforms.uStarExposure.value = frame.telemetry.starExposure;
+    this.airglowUniforms.uAltitudeKm.value = frame.telemetry.altitudeKm;
     this.airglowUniforms.uTime.value = frame.elapsedSec;
   }
 
