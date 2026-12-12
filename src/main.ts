@@ -10,8 +10,8 @@ import { AuroraLayer } from './layers/AuroraLayer';
 import { CelestialLayer } from './layers/CelestialLayer';
 import { CloudWeatherLayer } from './layers/CloudWeatherLayer';
 import { EarthSurfaceLayer } from './layers/EarthSurfaceLayer';
-import { DEFAULT_SIM_KP_INDEX } from './services/noaaSpaceWeather';
 import { HudController } from './ui/HudController';
+import { LiveEarthViewer } from './ui/LiveEarthViewer';
 
 interface LoadedTextures {
   readonly earthDay: THREE.Texture;
@@ -110,12 +110,15 @@ async function bootstrap(): Promise<void> {
     activePreset: initialPreset.id,
     hudVisible: true,
     liveMode: false,
-    kpIndex: DEFAULT_SIM_KP_INDEX,
-    kpObservedAtUtc: null,
-    liveStatus: 'idle',
   };
 
   let engine: PaleBlueEngine | null = null;
+  let hudVisible = true;
+  let liveMode = false;
+
+  const liveViewer = new LiveEarthViewer(appRoot, (snapshot) => {
+    hud.updateLiveSnapshot(snapshot);
+  });
 
   const hud = new HudController(appRoot, {
     onSelectPreset: (id) => engine?.applyPreset(id),
@@ -125,11 +128,28 @@ async function bootstrap(): Promise<void> {
       engine?.toggleCruise();
     },
     onToggleLiveMode: () => {
-      engine?.toggleLiveMode();
+      liveMode = !liveMode;
+      engine?.setLiveMode(liveMode);
+      if (liveMode) {
+        liveViewer.show();
+      } else {
+        liveViewer.hide();
+      }
+      hud.setModeState(liveMode, hudVisible);
+    },
+    onSelectLiveSatellite: (id) => {
+      liveViewer.selectSatellite(id);
+    },
+    onLiveZoomChange: (zoom) => {
+      liveViewer.setZoom(zoom);
+    },
+    onRefreshLive: () => {
+      liveViewer.refresh();
     },
     onCycleTimeScale: (scale) => engine?.setTimeScale(scale),
     onToggleHud: () => {
-      engine?.toggleHud();
+      hudVisible = engine ? engine.toggleHud() : !hudVisible;
+      hud.setModeState(liveMode, hudVisible);
     },
   });
 
@@ -181,6 +201,7 @@ async function bootstrap(): Promise<void> {
       'beforeunload',
       () => {
         engine?.dispose();
+        liveViewer.dispose();
         hud.dispose();
         textures.earthDay.dispose();
         textures.earthNight.dispose();

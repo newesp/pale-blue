@@ -21,9 +21,6 @@ function makeState(overrides: Partial<SimulationState> = {}): SimulationState {
     activePreset: 'leo',
     hudVisible: true,
     liveMode: false,
-    kpIndex: 3.5,
-    kpObservedAtUtc: null,
-    liveStatus: 'idle',
     ...overrides,
   };
 }

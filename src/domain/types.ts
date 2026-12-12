@@ -43,8 +43,6 @@ export interface CameraTelemetry {
   readonly regime: 'LEO' | 'MEO' | 'GEO' | 'DEEP';
 }
 
-export type LiveWeatherStatus = 'idle' | 'loading' | 'live' | 'error';
-
 export interface SimulationState {
   altitudeKm: number;
   utcMinutes: number;
@@ -54,9 +52,6 @@ export interface SimulationState {
   activePreset: CameraPresetId | null;
   hudVisible: boolean;
   liveMode: boolean;
-  kpIndex: number;
-  kpObservedAtUtc: string | null;
-  liveStatus: LiveWeatherStatus;
 }
 
 export interface FrameContext {

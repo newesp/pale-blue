@@ -8,6 +8,12 @@ import type {
   CameraTelemetry,
   SimulationState,
 } from '../domain/types';
+import {
+  LIVE_SATELLITE_ORDER,
+  LIVE_SATELLITE_REGISTRY,
+  type LiveSatelliteId,
+} from '../services/liveSatelliteFeeds';
+import type { LiveViewerSnapshot } from './LiveEarthViewer';
 
 export interface HudCallbacks {
   readonly onSelectPreset: (id: CameraPresetId) => void;
@@ -15,6 +21,9 @@ export interface HudCallbacks {
   readonly onUtcMinutesChange: (utcMinutes: number) => void;
   readonly onToggleCruise: () => void;
   readonly onToggleLiveMode: () => void;
+  readonly onSelectLiveSatellite: (id: LiveSatelliteId) => void;
+  readonly onLiveZoomChange: (zoom: number) => void;
+  readonly onRefreshLive: () => void;
   readonly onCycleTimeScale: (nextScale: number) => void;
   readonly onToggleHud: () => void;
 }
@@ -77,22 +86,29 @@ export class HudController {
   private readonly valAlt: HTMLSpanElement;
   private readonly valVel: HTMLSpanElement;
   private readonly valCoord: HTMLSpanElement;
-  private readonly labelTime: HTMLSpanElement;
   private readonly valTime: HTMLSpanElement;
-  private readonly kpMetricWrapper: HTMLDivElement;
-  private readonly valKp: HTMLSpanElement;
+
+  private readonly liveValSource: HTMLSpanElement;
+  private readonly liveValAlt: HTMLSpanElement;
+  private readonly liveValRegion: HTMLSpanElement;
+  private readonly liveValObserved: HTMLSpanElement;
 
   private readonly btnLive: HTMLButtonElement;
+  private readonly btnLiveRefresh: HTMLButtonElement;
   private readonly btnCruise: HTMLButtonElement;
   private readonly btnTimeScale: HTMLButtonElement;
   private readonly btnHud: HTMLButtonElement;
   private readonly restorePill: HTMLButtonElement;
 
   private readonly presetButtons = new Map<CameraPresetId, HTMLButtonElement>();
+  private readonly satelliteButtons = new Map<LiveSatelliteId, HTMLButtonElement>();
   private readonly sliderAlt: HTMLInputElement;
   private readonly sliderAltLabel: HTMLSpanElement;
   private readonly sliderTime: HTMLInputElement;
   private readonly sliderTimeLabel: HTMLSpanElement;
+  private readonly sliderLiveZoom: HTMLInputElement;
+  private readonly sliderLiveZoomLabel: HTMLSpanElement;
+  private readonly liveNoteEl: HTMLDivElement;
 
   private readonly loadingOverlay: HTMLDivElement;
   private readonly loadingFill: HTMLDivElement;
@@ -119,31 +135,46 @@ export class HudController {
     brand.append(title);
 
     const metricsGrid = document.createElement('div');
-    metricsGrid.className = 'metrics';
+    metricsGrid.className = 'metrics sim-only';
 
     const altMetric = createMetricCell('軌道高度', '408 km（近地軌道）');
     const velMetric = createMetricCell('軌道速度', '7.66 km/s');
     const coordMetric = createMetricCell('星下點座標', '0.0°N, 0.0°E');
     const timeMetric = createMetricCell('模擬時間 (UTC)', '05:00 UTC');
-    const kpMetric = createMetricCell('地磁極光指數 (NOAA)', 'Kp 3.5');
-    kpMetric.wrapper.className = 'metric-kp hidden';
 
     this.valAlt = altMetric.valueEl;
     this.valVel = velMetric.valueEl;
     this.valCoord = coordMetric.valueEl;
-    this.labelTime = timeMetric.labelEl;
     this.valTime = timeMetric.valueEl;
-    this.kpMetricWrapper = kpMetric.wrapper;
-    this.valKp = kpMetric.valueEl;
 
     metricsGrid.append(
       altMetric.wrapper,
       velMetric.wrapper,
       coordMetric.wrapper,
-      timeMetric.wrapper,
-      kpMetric.wrapper
+      timeMetric.wrapper
     );
-    telemetryHeader.append(brand, metricsGrid);
+
+    const liveMetricsGrid = document.createElement('div');
+    liveMetricsGrid.className = 'metrics live-only';
+
+    const liveSourceMetric = createMetricCell('即時衛星影像', 'NOAA / NESDIS GeoColor');
+    const liveAltMetric = createMetricCell('觀測高度', '35,786 km（地球同步軌道）');
+    const liveRegionMetric = createMetricCell('覆蓋半球', '美洲・大西洋（75.2°W）');
+    const liveTimeMetric = createMetricCell('拍攝時間 (UTC)', '讀取中…');
+
+    this.liveValSource = liveSourceMetric.valueEl;
+    this.liveValAlt = liveAltMetric.valueEl;
+    this.liveValRegion = liveRegionMetric.valueEl;
+    this.liveValObserved = liveTimeMetric.valueEl;
+
+    liveMetricsGrid.append(
+      liveSourceMetric.wrapper,
+      liveAltMetric.wrapper,
+      liveRegionMetric.wrapper,
+      liveTimeMetric.wrapper
+    );
+
+    telemetryHeader.append(brand, metricsGrid, liveMetricsGrid);
 
     // Top-right toggles
     const topActions = document.createElement('nav');
@@ -156,15 +187,21 @@ export class HudController {
     this.btnLive.textContent = 'Live Earth';
     this.btnLive.addEventListener('click', this.handleLiveClick);
 
+    this.btnLiveRefresh = document.createElement('button');
+    this.btnLiveRefresh.type = 'button';
+    this.btnLiveRefresh.className = 'btn live-only';
+    this.btnLiveRefresh.textContent = '重新整理';
+    this.btnLiveRefresh.addEventListener('click', this.handleLiveRefreshClick);
+
     this.btnCruise = document.createElement('button');
     this.btnCruise.type = 'button';
-    this.btnCruise.className = 'btn active';
+    this.btnCruise.className = 'btn active sim-only';
     this.btnCruise.textContent = '軌道巡航：開 [Space]';
     this.btnCruise.addEventListener('click', this.handleCruiseClick);
 
     this.btnTimeScale = document.createElement('button');
     this.btnTimeScale.type = 'button';
-    this.btnTimeScale.className = 'btn';
+    this.btnTimeScale.className = 'btn sim-only';
     this.btnTimeScale.textContent = '流速 1x';
     this.btnTimeScale.addEventListener('click', this.handleTimeScaleClick);
 
@@ -174,7 +211,13 @@ export class HudController {
     this.btnHud.textContent = '純淨視角 [H]';
     this.btnHud.addEventListener('click', this.handleHudToggleClick);
 
-    topActions.append(this.btnLive, this.btnCruise, this.btnTimeScale, this.btnHud);
+    topActions.append(
+      this.btnLive,
+      this.btnLiveRefresh,
+      this.btnCruise,
+      this.btnTimeScale,
+      this.btnHud
+    );
 
     // Bottom-center glass dock
     const bottomDock = document.createElement('footer');
@@ -250,7 +293,56 @@ export class HudController {
     hintBar.textContent =
       '拖曳畫面：自由轉頭 · 滾輪：高度縮放 · Space：暫停巡航 · H：純淨總觀視角';
 
-    bottomDock.append(presetsRow, slidersGrid, hintBar);
+    const simDockBody = document.createElement('div');
+    simDockBody.className = 'dock-section sim-only';
+    simDockBody.append(presetsRow, slidersGrid, hintBar);
+
+    // Live Earth dock section (pure real-time satellite imagery controls)
+    const liveDockBody = document.createElement('div');
+    liveDockBody.className = 'dock-section live-only';
+
+    const satellitesRow = document.createElement('div');
+    satellitesRow.className = 'presets';
+
+    for (const id of LIVE_SATELLITE_ORDER) {
+      const spec = LIVE_SATELLITE_REGISTRY[id];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn preset-btn';
+      btn.textContent = spec.label;
+      btn.addEventListener('click', () => {
+        this.callbacks.onSelectLiveSatellite(id);
+      });
+      this.satelliteButtons.set(id, btn);
+      satellitesRow.append(btn);
+    }
+
+    const liveZoomRow = document.createElement('label');
+    liveZoomRow.className = 'slider-row live-zoom-row';
+    const liveZoomHead = document.createElement('span');
+    liveZoomHead.className = 'slider-head';
+    const liveZoomTitle = document.createElement('span');
+    liveZoomTitle.textContent = '影像縮放（無額外程式圖層，原始衛星即時畫面）';
+    this.sliderLiveZoomLabel = document.createElement('span');
+    this.sliderLiveZoomLabel.textContent = '1.0x';
+    liveZoomHead.append(liveZoomTitle, this.sliderLiveZoomLabel);
+
+    this.sliderLiveZoom = document.createElement('input');
+    this.sliderLiveZoom.type = 'range';
+    this.sliderLiveZoom.min = '85';
+    this.sliderLiveZoom.max = '450';
+    this.sliderLiveZoom.step = '5';
+    this.sliderLiveZoom.value = '100';
+    this.sliderLiveZoom.addEventListener('input', this.handleLiveZoomInput);
+    liveZoomRow.append(liveZoomHead, this.sliderLiveZoom);
+
+    this.liveNoteEl = document.createElement('div');
+    this.liveNoteEl.className = 'hint-bar';
+    this.liveNoteEl.textContent =
+      '滾輪縮放 · 拖曳平移 · 雙擊重設 · H 純淨總觀視角 · 每 10 分鐘自動更新';
+
+    liveDockBody.append(satellitesRow, liveZoomRow, this.liveNoteEl);
+    bottomDock.append(simDockBody, liveDockBody);
 
     // Floating restore pill when HUD is hidden
     this.restorePill = document.createElement('button');
@@ -309,23 +401,9 @@ export class HudController {
     );
 
     const formattedUtc = formatUtcMinutes(state.utcMinutes);
-    this.labelTime.textContent = state.liveMode ? '即時時間 (UTC)' : '模擬時間 (UTC)';
     this.valTime.textContent = formattedUtc;
 
-    this.kpMetricWrapper.classList.toggle('hidden', !state.liveMode);
-    if (state.liveMode) {
-      if (state.liveStatus === 'loading') {
-        this.valKp.textContent = '讀取 NOAA 中…';
-      } else if (state.liveStatus === 'live') {
-        this.valKp.textContent = `Kp ${state.kpIndex.toFixed(1)}（即時）`;
-      } else {
-        this.valKp.textContent = `Kp ${state.kpIndex.toFixed(1)}（離線備援）`;
-      }
-    }
-
-    this.btnLive.classList.toggle('live-active', state.liveMode);
-    this.btnLive.classList.toggle('live-error', state.liveMode && state.liveStatus === 'error');
-    this.btnLive.textContent = state.liveMode ? 'Live Earth：開' : 'Live Earth';
+    this.syncModeAndHudClasses(state.liveMode, state.hudVisible);
 
     if (!this.draggingAltSlider) {
       const norm = altitudeKmToNormalized(telemetry.altitudeKm);
@@ -335,7 +413,7 @@ export class HudController {
 
     if (!this.draggingTimeSlider) {
       this.sliderTime.value = String(Math.round(((state.utcMinutes % 1440) + 1440) % 1440));
-      this.sliderTimeLabel.textContent = state.liveMode ? `${formattedUtc} · 即時` : formattedUtc;
+      this.sliderTimeLabel.textContent = formattedUtc;
     }
 
     this.btnCruise.classList.toggle('active', state.cruiseEnabled);
@@ -350,8 +428,48 @@ export class HudController {
     for (const [id, button] of this.presetButtons) {
       button.classList.toggle('active', state.activePreset === id);
     }
+  }
 
-    this.hudRoot.classList.toggle('hud-hidden', !state.hudVisible);
+  setModeState(liveMode: boolean, hudVisible: boolean): void {
+    this.syncModeAndHudClasses(liveMode, hudVisible);
+  }
+
+  updateLiveSnapshot(snapshot: LiveViewerSnapshot): void {
+    this.liveValSource.textContent = snapshot.satellite.provider;
+    this.liveValAlt.textContent = `${formatAltitudeKm(snapshot.satellite.altitudeKm)}（${snapshot.satellite.orbitLabel}）`;
+    this.liveValRegion.textContent = snapshot.satellite.region;
+
+    if (snapshot.status === 'loading') {
+      this.liveValObserved.textContent = '載入即時原圖中…';
+    } else if (snapshot.status === 'error') {
+      this.liveValObserved.textContent = '連線失敗';
+    } else {
+      this.liveValObserved.textContent = snapshot.observedAtUtc ?? snapshot.satellite.cadenceLabel;
+    }
+
+    this.btnLive.classList.toggle('live-error', snapshot.status === 'error');
+
+    for (const [id, button] of this.satelliteButtons) {
+      button.classList.toggle('active', snapshot.satellite.id === id);
+    }
+
+    this.sliderLiveZoom.value = String(Math.round(snapshot.zoom * 100));
+    this.sliderLiveZoomLabel.textContent = `${snapshot.zoom.toFixed(1)}x`;
+
+    const baseHint = '滾輪縮放 · 拖曳平移 · 雙擊重設 · H 純淨總觀視角';
+    this.liveNoteEl.textContent = snapshot.satellite.note
+      ? `${baseHint} · ${snapshot.satellite.note}`
+      : `${baseHint} · ${snapshot.satellite.cadenceLabel}`;
+  }
+
+  private syncModeAndHudClasses(liveMode: boolean, hudVisible: boolean): void {
+    this.hudRoot.classList.toggle('live-mode', liveMode);
+    this.hudRoot.classList.toggle('hud-hidden', !hudVisible);
+    this.btnLive.classList.toggle('live-active', liveMode);
+    if (!liveMode) {
+      this.btnLive.classList.remove('live-error');
+    }
+    this.btnLive.textContent = liveMode ? 'Live Earth：開' : 'Live Earth';
   }
 
   setLoadProgress(fraction: number, label: string): void {
@@ -376,6 +494,7 @@ export class HudController {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('pointerup', this.handleGlobalPointerUp);
     this.btnLive.removeEventListener('click', this.handleLiveClick);
+    this.btnLiveRefresh.removeEventListener('click', this.handleLiveRefreshClick);
     this.btnCruise.removeEventListener('click', this.handleCruiseClick);
     this.btnTimeScale.removeEventListener('click', this.handleTimeScaleClick);
     this.btnHud.removeEventListener('click', this.handleHudToggleClick);
@@ -386,11 +505,22 @@ export class HudController {
     this.sliderTime.removeEventListener('pointerdown', this.handleTimePointerDown);
     this.sliderTime.removeEventListener('input', this.handleTimeInput);
     this.sliderTime.removeEventListener('change', this.handleTimePointerUp);
+    this.sliderLiveZoom.removeEventListener('input', this.handleLiveZoomInput);
     this.hudRoot.remove();
   }
 
   private readonly handleLiveClick = (): void => {
     this.callbacks.onToggleLiveMode();
+  };
+
+  private readonly handleLiveRefreshClick = (): void => {
+    this.callbacks.onRefreshLive();
+  };
+
+  private readonly handleLiveZoomInput = (): void => {
+    const zoom = Number(this.sliderLiveZoom.value) / 100;
+    this.sliderLiveZoomLabel.textContent = `${zoom.toFixed(1)}x`;
+    this.callbacks.onLiveZoomChange(zoom);
   };
 
   private readonly handleCruiseClick = (): void => {

@@ -40,7 +40,6 @@ attribute float aSeed;
 attribute float aRibbonIntensity;
 
 uniform float uTime;
-uniform float uKpIndex;
 
 varying vec2 vUv;
 varying float vPhi;
@@ -55,19 +54,12 @@ void main() {
   vSeed = aSeed;
   vRibbonIntensity = aRibbonIntensity;
 
-  float kpNorm = clamp(uKpIndex / 9.0, 0.0, 1.0);
-  float waveSpeed = mix(0.75, 1.65, kpNorm);
-
   // Traveling geomagnetic substorm ripple along the curtain normal
-  float wave1 = sin(aPhi * 4.0 + uTime * 0.24 * waveSpeed + aSeed * 2.1);
-  float wave2 = cos(aPhi * 9.0 - uTime * 0.38 * waveSpeed + aSeed * 3.7);
+  float wave1 = sin(aPhi * 4.0 + uTime * 0.24 + aSeed * 2.1);
+  float wave2 = cos(aPhi * 9.0 - uTime * 0.38 + aSeed * 3.7);
   float sway = (wave1 * 0.016 + wave2 * 0.007) * (0.25 + 0.75 * uv.y);
 
-  // Equatorward oval expansion with rising Kp index (-normal points equatorward for both poles)
-  float ovalExpansion = clamp((uKpIndex - 3.5) * 0.055, -0.10, 0.32);
-  float baseRadius = length(position);
-  vec3 displaced = normalize(position + normal * (sway - ovalExpansion)) * baseRadius;
-
+  vec3 displaced = position + normal * sway;
   vec4 worldPosition = modelMatrix * vec4(displaced, 1.0);
   vWorldPos = worldPosition.xyz;
   vWorldNormal = normalize(mat3(modelMatrix) * normal);
@@ -81,7 +73,6 @@ uniform float uTime;
 uniform vec3 uSunDirection;
 uniform float uStarExposure;
 uniform float uAltitudeKm;
-uniform float uKpIndex;
 
 varying vec2 vUv;
 varying float vPhi;
@@ -166,7 +157,6 @@ void main() {
   float altScale = 1.0 - smoothstep(8000.0, 30000.0, uAltitudeKm);
   if (altScale <= 0.001) discard;
 
-  float kpNorm = clamp(uKpIndex / 9.0, 0.0, 1.0);
   float h = vUv.y;
   // Seam-free periodic coordinates around the 360-degree oval
   vec2 ring = vec2(cos(vPhi), sin(vPhi));
@@ -207,11 +197,10 @@ void main() {
   vec3 oxygenCrimson = vec3(0.76, 0.12, 0.26);
 
   vec3 spectrum = mix(oxygenGreen, midTeal, smoothstep(0.32, 0.58, h));
-  float upperRedBoost = mix(0.65, 1.25, kpNorm);
-  spectrum = mix(spectrum, oxygenViolet * upperRedBoost, smoothstep(0.55, 0.78, h));
-  spectrum = mix(spectrum, oxygenCrimson * upperRedBoost, smoothstep(0.74, 0.96, h));
+  spectrum = mix(spectrum, oxygenViolet, smoothstep(0.55, 0.78, h));
+  spectrum = mix(spectrum, oxygenCrimson, smoothstep(0.74, 0.96, h));
 
-  float lowerPinkMask = smoothstep(0.14, 0.03, h) * smoothstep(0.75, 1.25, rays) * mix(0.28, 0.58, kpNorm);
+  float lowerPinkMask = smoothstep(0.14, 0.03, h) * smoothstep(0.75, 1.25, rays) * 0.42;
   spectrum = mix(spectrum, n2Lower, lowerPinkMask);
 
   // Brighter on night & twilight side; softened on bright noon side
@@ -224,12 +213,10 @@ void main() {
   float absNdotV = abs(dot(normalize(vWorldNormal), viewDir));
   float viewWeight = mix(1.22, 0.62, smoothstep(0.08, 0.88, absNdotV));
 
-  // Scale aurora radiance with NOAA Kp geomagnetic activity (quiet Kp 0-1 -> soft, storm Kp 6-9 -> intense)
-  float kpIntensity = mix(0.32, 1.85, pow(kpNorm, 0.85));
   float exposureScale = mix(0.68, 1.25, clamp((uStarExposure - 0.5) / 1.0, 0.0, 1.0));
   float intensity =
     verticalProfile * arcMask * rays * vRibbonIntensity *
-    dayNightFactor * viewWeight * exposureScale * altScale * kpIntensity * 0.72;
+    dayNightFactor * viewWeight * exposureScale * altScale * 0.72;
 
   gl_FragColor = vec4(spectrum * intensity, 1.0);
 }
@@ -361,7 +348,6 @@ export class AuroraLayer implements SceneLayer {
     uSunDirection: { value: new THREE.Vector3(1, 0, 0) },
     uStarExposure: { value: 1.0 },
     uAltitudeKm: { value: 408.0 },
-    uKpIndex: { value: 3.5 },
   };
 
   constructor() {
@@ -403,7 +389,6 @@ export class AuroraLayer implements SceneLayer {
     this.uniforms.uSunDirection.value.copy(frame.ephemeris.sunDirection);
     this.uniforms.uStarExposure.value = frame.telemetry.starExposure;
     this.uniforms.uAltitudeKm.value = frame.telemetry.altitudeKm;
-    this.uniforms.uKpIndex.value = frame.state.kpIndex;
   }
 
   public dispose(): void {
