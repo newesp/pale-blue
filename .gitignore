@@ -3,4 +3,5 @@ dist/
 .vite/
 todo.md
 .audit/
+.worktrees/
 *.log
