@@ -56,6 +56,7 @@ export class LiveEarthViewer {
 
   private abortController: AbortController | null = null;
   private refreshTimerId: number | null = null;
+  private panRafId: number | null = null;
 
   constructor(container: HTMLElement, onSnapshot: (snapshot: LiveViewerSnapshot) => void) {
     this.onSnapshot = onSnapshot;
@@ -79,9 +80,11 @@ export class LiveEarthViewer {
     this.stage.addEventListener('pointerdown', this.handlePointerDown);
     this.stage.addEventListener('wheel', this.handleWheel, { passive: false });
     this.stage.addEventListener('dblclick', this.handleDoubleClick);
-    window.addEventListener('pointermove', this.handlePointerMove);
-    window.addEventListener('pointerup', this.handlePointerUp);
-    window.addEventListener('pointercancel', this.handlePointerUp);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointermove', this.handlePointerMove, { passive: true });
+      window.addEventListener('pointerup', this.handlePointerUp, { passive: true });
+      window.addEventListener('pointercancel', this.handlePointerUp, { passive: true });
+    }
   }
 
   show(): void {
@@ -94,6 +97,7 @@ export class LiveEarthViewer {
   }
 
   hide(): void {
+    this.cancelPendingTransformFrame();
     if (!this.active) return;
     this.active = false;
     this.root.classList.add('hidden');
@@ -119,6 +123,7 @@ export class LiveEarthViewer {
   }
 
   setZoom(nextZoom: number): void {
+    this.cancelPendingTransformFrame();
     this.zoom = clamp(nextZoom, MIN_ZOOM, MAX_ZOOM);
     this.clampPan();
     this.applyTransform();
@@ -126,6 +131,7 @@ export class LiveEarthViewer {
   }
 
   resetView(): void {
+    this.cancelPendingTransformFrame();
     this.zoom = 1.0;
     this.panX = 0;
     this.panY = 0;
@@ -139,12 +145,15 @@ export class LiveEarthViewer {
 
   dispose(): void {
     this.hide();
+    this.cancelPendingTransformFrame();
     this.stage.removeEventListener('pointerdown', this.handlePointerDown);
     this.stage.removeEventListener('wheel', this.handleWheel);
     this.stage.removeEventListener('dblclick', this.handleDoubleClick);
-    window.removeEventListener('pointermove', this.handlePointerMove);
-    window.removeEventListener('pointerup', this.handlePointerUp);
-    window.removeEventListener('pointercancel', this.handlePointerUp);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pointermove', this.handlePointerMove);
+      window.removeEventListener('pointerup', this.handlePointerUp);
+      window.removeEventListener('pointercancel', this.handlePointerUp);
+    }
     this.root.remove();
   }
 
@@ -179,11 +188,19 @@ export class LiveEarthViewer {
       const resolved = await resolveLiveSatelliteImage(targetId, controller.signal);
       if (controller.signal.aborted || !this.active || this.satelliteId !== targetId) return;
 
-      const contentNode = await this.buildMediaContent(resolved);
+      const observedPromise: Promise<string | null> =
+        resolved.kind === 'single' && resolved.observedAtPromise !== undefined
+          ? resolved.observedAtPromise
+          : Promise.resolve(resolved.observedAtUtc);
+
+      const [contentNode, observedAtUtc] = await Promise.all([
+        this.buildMediaContent(resolved),
+        observedPromise,
+      ]);
       if (controller.signal.aborted || !this.active || this.satelliteId !== targetId) return;
 
       this.mediaFrame.replaceChildren(contentNode);
-      this.observedAtUtc = resolved.observedAtUtc;
+      this.observedAtUtc = observedAtUtc ?? resolved.observedAtUtc;
       this.status = 'ready';
       this.errorMessage = null;
       this.hideBanner();
@@ -235,6 +252,21 @@ export class LiveEarthViewer {
     this.mediaFrame.style.transform = `translate3d(${this.panX.toFixed(1)}px, ${this.panY.toFixed(1)}px, 0) scale(${this.zoom.toFixed(3)})`;
   }
 
+  private scheduleApplyTransform(): void {
+    if (this.panRafId !== null) return;
+    this.panRafId = globalThis.requestAnimationFrame(() => {
+      this.panRafId = null;
+      this.applyTransform();
+    });
+  }
+
+  private cancelPendingTransformFrame(): void {
+    if (this.panRafId !== null) {
+      globalThis.cancelAnimationFrame(this.panRafId);
+      this.panRafId = null;
+    }
+  }
+
   private emitSnapshot(): void {
     this.onSnapshot({
       satellite: LIVE_SATELLITE_REGISTRY[this.satelliteId],
@@ -259,7 +291,7 @@ export class LiveEarthViewer {
     this.lastPointerX = event.clientX;
     this.lastPointerY = event.clientY;
     this.clampPan();
-    this.applyTransform();
+    this.scheduleApplyTransform();
   };
 
   private readonly handlePointerUp = (): void => {

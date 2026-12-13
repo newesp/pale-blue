@@ -30,6 +30,13 @@ const MAX_LOOK_PITCH_RAD = (84 * Math.PI) / 180;
 const ALTITUDE_DAMP_RATE = 6.5;
 const ORBIT_TRANSITION_RATE = 4.8;
 const LOOK_DAMP_RATE = 9.0;
+const INERTIA_DECAY_RATE = 7.5;
+const INERTIA_STOP_EPSILON = 1e-4;
+const STATIONARY_RELEASE_THRESHOLD_MS = 60;
+const MIN_VELOCITY_SAMPLE_SEC = 1 / 240;
+const MAX_VELOCITY_SAMPLE_SEC = 0.1;
+const MAX_LOOK_VELOCITY_RAD_S = 14.0;
+const VELOCITY_SMOOTH_ALPHA = 0.6;
 const EXPOSURE_DAMP_RATE = 3.2;
 
 const MIN_STAR_EXPOSURE = 0.24;
@@ -94,6 +101,11 @@ export class OrbitalCameraController {
   private activePointerId: number | null = null;
   private lastPointerX = 0;
   private lastPointerY = 0;
+  private lastMoveTimeMs = 0;
+  private hasMovedDuringDrag = false;
+  private yawVelocityRadS = 0;
+  private pitchVelocityRadS = 0;
+  private readonly nowFn: () => number;
 
   // Reusable math temporaries to keep per-frame GC pressure at zero
   private readonly rHat = new THREE.Vector3();
@@ -115,11 +127,13 @@ export class OrbitalCameraController {
     camera: THREE.PerspectiveCamera,
     domElement: HTMLElement | null,
     initialPreset: PresetSpec,
-    onAltitudeChanged?: (km: number) => void
+    onAltitudeChanged?: (km: number) => void,
+    nowFn: () => number = () => performance.now()
   ) {
     this.camera = camera;
     this.domElement = domElement;
     this.onAltitudeChanged = onAltitudeChanged;
+    this.nowFn = nowFn;
 
     const initialAlt = clamp(initialPreset.altitudeKm, MIN_ALTITUDE_KM, MAX_ALTITUDE_KM);
     this.altitudeKm = initialAlt;
@@ -145,13 +159,17 @@ export class OrbitalCameraController {
     if (this.domElement !== null) {
       this.domElement.addEventListener('pointerdown', this.handlePointerDown);
       this.domElement.addEventListener('wheel', this.handleWheel, { passive: false });
-      window.addEventListener('pointermove', this.handlePointerMove);
-      window.addEventListener('pointerup', this.handlePointerUp);
-      window.addEventListener('pointercancel', this.handlePointerUp);
+      if (typeof window !== 'undefined') {
+        window.addEventListener('pointermove', this.handlePointerMove, { passive: true });
+        window.addEventListener('pointerup', this.handlePointerUp, { passive: true });
+        window.addEventListener('pointercancel', this.handlePointerUp, { passive: true });
+      }
     }
   }
 
   applyPreset(preset: PresetSpec): void {
+    this.yawVelocityRadS = 0;
+    this.pitchVelocityRadS = 0;
     this.targetAltitudeKm = clamp(preset.altitudeKm, MIN_ALTITUDE_KM, MAX_ALTITUDE_KM);
     this.targetInclinationRad = preset.inclinationDeg * DEG_TO_RAD;
     this.targetAscendingNodeRad =
@@ -206,9 +224,44 @@ export class OrbitalCameraController {
     this.ascendingNodeRad += (this.targetAscendingNodeRad - this.ascendingNodeRad) * orbitT;
     this.orbitPhaseRad += (this.targetOrbitPhaseRad - this.orbitPhaseRad) * orbitT;
 
-    const lookT = dampFactor(LOOK_DAMP_RATE, dt);
-    this.lookYawRad += (this.targetLookYawRad - this.lookYawRad) * lookT;
-    this.lookPitchRad += (this.targetLookPitchRad - this.lookPitchRad) * lookT;
+    if (this.dragging) {
+      if (this.nowFn() - this.lastMoveTimeMs > STATIONARY_RELEASE_THRESHOLD_MS) {
+        this.yawVelocityRadS = 0;
+        this.pitchVelocityRadS = 0;
+      }
+    } else if (Math.hypot(this.yawVelocityRadS, this.pitchVelocityRadS) >= INERTIA_STOP_EPSILON) {
+      const dYaw = this.yawVelocityRadS * dt;
+      const dPitch = this.pitchVelocityRadS * dt;
+      this.targetLookYawRad += dYaw;
+      this.lookYawRad = this.targetLookYawRad;
+      this.targetLookPitchRad = clamp(
+        this.targetLookPitchRad + dPitch,
+        -MAX_LOOK_PITCH_RAD,
+        MAX_LOOK_PITCH_RAD
+      );
+      this.lookPitchRad = this.targetLookPitchRad;
+
+      if (
+        (this.lookPitchRad >= MAX_LOOK_PITCH_RAD && this.pitchVelocityRadS > 0) ||
+        (this.lookPitchRad <= -MAX_LOOK_PITCH_RAD && this.pitchVelocityRadS < 0)
+      ) {
+        this.pitchVelocityRadS = 0;
+      }
+
+      const decay = Math.exp(-INERTIA_DECAY_RATE * dt);
+      this.yawVelocityRadS *= decay;
+      this.pitchVelocityRadS *= decay;
+      if (Math.hypot(this.yawVelocityRadS, this.pitchVelocityRadS) < INERTIA_STOP_EPSILON) {
+        this.yawVelocityRadS = 0;
+        this.pitchVelocityRadS = 0;
+      }
+    } else {
+      this.yawVelocityRadS = 0;
+      this.pitchVelocityRadS = 0;
+      const lookT = dampFactor(LOOK_DAMP_RATE, dt);
+      this.lookYawRad += (this.targetLookYawRad - this.lookYawRad) * lookT;
+      this.lookPitchRad += (this.targetLookPitchRad - this.lookPitchRad) * lookT;
+    }
 
     this.applyCameraTransform();
 
@@ -245,9 +298,11 @@ export class OrbitalCameraController {
     if (this.domElement !== null) {
       this.domElement.removeEventListener('pointerdown', this.handlePointerDown);
       this.domElement.removeEventListener('wheel', this.handleWheel);
-      window.removeEventListener('pointermove', this.handlePointerMove);
-      window.removeEventListener('pointerup', this.handlePointerUp);
-      window.removeEventListener('pointercancel', this.handlePointerUp);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pointermove', this.handlePointerMove);
+        window.removeEventListener('pointerup', this.handlePointerUp);
+        window.removeEventListener('pointercancel', this.handlePointerUp);
+      }
     }
   }
 
@@ -367,6 +422,12 @@ export class OrbitalCameraController {
     this.activePointerId = event.pointerId;
     this.lastPointerX = event.clientX;
     this.lastPointerY = event.clientY;
+    this.lastMoveTimeMs = this.nowFn();
+    this.hasMovedDuringDrag = false;
+    this.yawVelocityRadS = 0;
+    this.pitchVelocityRadS = 0;
+    this.targetLookYawRad = this.lookYawRad;
+    this.targetLookPitchRad = this.lookPitchRad;
     if (this.domElement !== null && typeof this.domElement.setPointerCapture === 'function') {
       try {
         this.domElement.setPointerCapture(event.pointerId);
@@ -385,18 +446,49 @@ export class OrbitalCameraController {
     this.lastPointerX = event.clientX;
     this.lastPointerY = event.clientY;
 
-    // Grab-to-pan feel: dragging right/down moves Earth right/down on screen
-    this.targetLookYawRad += dx * LOOK_SENSITIVITY_RAD_PER_PX;
-    this.targetLookPitchRad = clamp(
-      this.targetLookPitchRad + dy * LOOK_SENSITIVITY_RAD_PER_PX,
+    const now = this.nowFn();
+    const elapsedMs = now - this.lastMoveTimeMs;
+    this.lastMoveTimeMs = now;
+
+    const deltaYaw = dx * LOOK_SENSITIVITY_RAD_PER_PX;
+    const nextPitch = clamp(
+      this.lookPitchRad + dy * LOOK_SENSITIVITY_RAD_PER_PX,
       -MAX_LOOK_PITCH_RAD,
       MAX_LOOK_PITCH_RAD
     );
+    const deltaPitch = nextPitch - this.lookPitchRad;
+
+    this.lookYawRad += deltaYaw;
+    this.targetLookYawRad = this.lookYawRad;
+    this.lookPitchRad = nextPitch;
+    this.targetLookPitchRad = nextPitch;
+
+    const dtSec = clamp(elapsedMs / 1000, MIN_VELOCITY_SAMPLE_SEC, MAX_VELOCITY_SAMPLE_SEC);
+    const instYawVel = clamp(deltaYaw / dtSec, -MAX_LOOK_VELOCITY_RAD_S, MAX_LOOK_VELOCITY_RAD_S);
+    const instPitchVel = clamp(
+      deltaPitch / dtSec,
+      -MAX_LOOK_VELOCITY_RAD_S,
+      MAX_LOOK_VELOCITY_RAD_S
+    );
+
+    if (!this.hasMovedDuringDrag || elapsedMs > STATIONARY_RELEASE_THRESHOLD_MS) {
+      this.yawVelocityRadS = instYawVel;
+      this.pitchVelocityRadS = instPitchVel;
+      this.hasMovedDuringDrag = true;
+    } else {
+      this.yawVelocityRadS += (instYawVel - this.yawVelocityRadS) * VELOCITY_SMOOTH_ALPHA;
+      this.pitchVelocityRadS += (instPitchVel - this.pitchVelocityRadS) * VELOCITY_SMOOTH_ALPHA;
+    }
   };
 
   private readonly handlePointerUp = (event: PointerEvent): void => {
     if (!this.dragging) return;
     if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
+    const idleMs = this.nowFn() - this.lastMoveTimeMs;
+    if (!this.hasMovedDuringDrag || idleMs > STATIONARY_RELEASE_THRESHOLD_MS) {
+      this.yawVelocityRadS = 0;
+      this.pitchVelocityRadS = 0;
+    }
     this.dragging = false;
     this.activePointerId = null;
   };

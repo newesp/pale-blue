@@ -17,6 +17,7 @@ export type ResolvedSatelliteImage =
       readonly satellite: LiveSatelliteSpec;
       readonly imageUrl: string;
       readonly observedAtUtc: string | null;
+      readonly observedAtPromise?: Promise<string | null>;
     }
   | {
       readonly kind: 'grid2x2';
@@ -173,11 +174,11 @@ async function fetchWithTimeout(
   signal?: AbortSignal
 ): Promise<Response> {
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 12_000);
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), 12_000);
   const onAbort = (): void => controller.abort();
   if (signal) {
     if (signal.aborted) {
-      window.clearTimeout(timeoutId);
+      globalThis.clearTimeout(timeoutId);
       throw new Error('請求已取消');
     }
     signal.addEventListener('abort', onAbort, { once: true });
@@ -194,7 +195,7 @@ async function fetchWithTimeout(
     }
     return response;
   } finally {
-    window.clearTimeout(timeoutId);
+    globalThis.clearTimeout(timeoutId);
     signal?.removeEventListener('abort', onAbort);
   }
 }
@@ -208,24 +209,26 @@ export async function resolveLiveSatelliteImage(
   if (id === 'goes19' || id === 'goes18') {
     const baseUrl = GOES_URLS[id];
     const cacheBuster = Math.floor(Date.now() / 60_000);
-    let observedAtUtc: string | null = null;
-    try {
-      const head = await fetchWithTimeout(baseUrl, 'HEAD', signal);
-      const lastMod = head.headers.get('Last-Modified');
-      if (lastMod) {
-        const parsed = new Date(lastMod);
-        if (!Number.isNaN(parsed.getTime())) {
-          observedAtUtc = formatUtcTimestamp(parsed);
+    const observedAtPromise = (async (): Promise<string | null> => {
+      try {
+        const head = await fetchWithTimeout(baseUrl, 'HEAD', signal);
+        const lastMod = head.headers.get('Last-Modified');
+        if (lastMod) {
+          const parsed = new Date(lastMod);
+          if (!Number.isNaN(parsed.getTime())) {
+            return formatUtcTimestamp(parsed);
+          }
         }
-      }
-    } catch {
-      // Proceed to load image directly even if HEAD metadata fails
-    }
+      } catch {}
+      return null;
+    })();
+
     return {
       kind: 'single',
       satellite,
       imageUrl: `${baseUrl}?t=${cacheBuster}`,
-      observedAtUtc,
+      observedAtUtc: null,
+      observedAtPromise,
     };
   }
 

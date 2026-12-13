@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { OrbitalCameraController } from '../src/camera/OrbitalCameraController';
 import {
@@ -165,5 +165,201 @@ describe('OrbitalCameraController', () => {
     expect(pbdTelemetry.starExposure).toBeGreaterThan(1.2);
 
     controller.dispose();
+  });
+
+  describe('direct 1:1 pointer drag & release inertia', () => {
+    class TestPointerEvent extends Event {
+      readonly button: number;
+      readonly pointerId: number;
+      readonly clientX: number;
+      readonly clientY: number;
+
+      constructor(
+        type: string,
+        init: { button?: number; pointerId?: number; clientX?: number; clientY?: number } = {}
+      ) {
+        super(type);
+        this.button = init.button ?? 0;
+        this.pointerId = init.pointerId ?? 1;
+        this.clientX = init.clientX ?? 0;
+        this.clientY = init.clientY ?? 0;
+      }
+    }
+
+    function installMinimalPointerDom(): {
+      readonly winTarget: EventTarget;
+      readonly createElementTarget: () => HTMLElement;
+    } {
+      const winTarget = new EventTarget();
+      vi.stubGlobal('window', winTarget);
+      vi.stubGlobal('document', {
+        createElement: () => new EventTarget(),
+      });
+      return {
+        winTarget,
+        createElementTarget: () => document.createElement('div'),
+      };
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('applies 100% of pointer drag rotation on the very first frame with zero damping lag', () => {
+      const { winTarget, createElementTarget } = installMinimalPointerDom();
+      const domEl = createElementTarget();
+      let nowMs = 1000;
+
+      const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.01, 50000);
+      const controller = new OrbitalCameraController(
+        camera,
+        domEl,
+        PRESET_REGISTRY.leo,
+        undefined,
+        () => nowMs
+      );
+      const state = makeState({ cruiseEnabled: false });
+      const ephemeris = computeEphemeris(300, 165);
+
+      controller.update(0.016, state, ephemeris);
+
+      domEl.dispatchEvent(
+        new TestPointerEvent('pointerdown', { button: 0, pointerId: 7, clientX: 200, clientY: 200 })
+      );
+      nowMs = 1016;
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', { pointerId: 7, clientX: 320, clientY: 140 })
+      );
+
+      controller.update(0.016, state, ephemeris);
+
+      const expectedYaw = PRESET_REGISTRY.leo.lookYawRad + 120 * 0.0036;
+      const expectedPitch = PRESET_REGISTRY.leo.lookPitchRad + -60 * 0.0036;
+      const refCamera = new THREE.PerspectiveCamera(48, 16 / 9, 0.01, 50000);
+      const refController = new OrbitalCameraController(refCamera, null, {
+        ...PRESET_REGISTRY.leo,
+        lookYawRad: expectedYaw,
+        lookPitchRad: expectedPitch,
+      });
+      refController.update(0.016, state, ephemeris);
+
+      expect(camera.quaternion.angleTo(refCamera.quaternion)).toBeLessThan(1e-6);
+
+      const heldQuat = camera.quaternion.clone();
+      nowMs = 1032;
+      controller.update(0.016, state, ephemeris);
+      expect(camera.quaternion.angleTo(heldQuat)).toBeLessThan(1e-7);
+
+      refController.dispose();
+      controller.dispose();
+    });
+
+    it('coasts smoothly with decaying inertia after pointerup and stops cleanly when held > 60 ms', () => {
+      const { winTarget, createElementTarget } = installMinimalPointerDom();
+      const domEl = createElementTarget();
+      let nowMs = 2000;
+
+      const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.01, 50000);
+      const controller = new OrbitalCameraController(
+        camera,
+        domEl,
+        PRESET_REGISTRY.leo,
+        undefined,
+        () => nowMs
+      );
+      const state = makeState({ cruiseEnabled: false });
+      const ephemeris = computeEphemeris(300, 165);
+      controller.update(0.016, state, ephemeris);
+
+      domEl.dispatchEvent(
+        new TestPointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: 100, clientY: 100 })
+      );
+      nowMs = 2016;
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', { pointerId: 1, clientX: 160, clientY: 100 })
+      );
+      nowMs = 2032;
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', { pointerId: 1, clientX: 220, clientY: 100 })
+      );
+      controller.update(0.016, state, ephemeris);
+      const quatAtRelease = camera.quaternion.clone();
+
+      nowMs = 2036;
+      winTarget.dispatchEvent(new TestPointerEvent('pointerup', { pointerId: 1 }));
+
+      controller.update(0.016, state, ephemeris);
+      const quatFrame1 = camera.quaternion.clone();
+      const step1Rad = quatAtRelease.angleTo(quatFrame1);
+      expect(step1Rad).toBeGreaterThan(0.01);
+
+      controller.update(0.016, state, ephemeris);
+      const quatFrame2 = camera.quaternion.clone();
+      const step2Rad = quatFrame1.angleTo(quatFrame2);
+      expect(step2Rad).toBeGreaterThan(0);
+      expect(step2Rad).toBeLessThan(step1Rad);
+
+      stepController(controller, state, ephemeris, 2.0, 0.016);
+      const settledQuat = camera.quaternion.clone();
+      controller.update(0.016, state, ephemeris);
+      expect(camera.quaternion.angleTo(settledQuat)).toBeLessThan(1e-7);
+
+      domEl.dispatchEvent(
+        new TestPointerEvent('pointerdown', { button: 0, pointerId: 2, clientX: 200, clientY: 200 })
+      );
+      nowMs = 5016;
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', { pointerId: 2, clientX: 280, clientY: 200 })
+      );
+      controller.update(0.016, state, ephemeris);
+      const quatBeforeHoldRelease = camera.quaternion.clone();
+
+      nowMs = 5100;
+      winTarget.dispatchEvent(new TestPointerEvent('pointerup', { pointerId: 2 }));
+      controller.update(0.016, state, ephemeris);
+      expect(camera.quaternion.angleTo(quatBeforeHoldRelease)).toBeLessThan(1e-7);
+
+      controller.dispose();
+    });
+
+    it('cancels residual coasting inertia immediately when applyPreset is called', () => {
+      const { winTarget, createElementTarget } = installMinimalPointerDom();
+      const domEl = createElementTarget();
+      let nowMs = 3000;
+
+      const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.01, 50000);
+      const controller = new OrbitalCameraController(
+        camera,
+        domEl,
+        PRESET_REGISTRY.leo,
+        undefined,
+        () => nowMs
+      );
+      const state = makeState({ cruiseEnabled: false });
+      const ephemeris = computeEphemeris(300, 165);
+      controller.update(0.016, state, ephemeris);
+      const presetQuat = camera.quaternion.clone();
+
+      domEl.dispatchEvent(
+        new TestPointerEvent('pointerdown', { button: 0, pointerId: 3, clientX: 100, clientY: 100 })
+      );
+      nowMs = 3016;
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', { pointerId: 3, clientX: 240, clientY: 100 })
+      );
+      controller.update(0.016, state, ephemeris);
+      nowMs = 3020;
+      winTarget.dispatchEvent(new TestPointerEvent('pointerup', { pointerId: 3 }));
+
+      const distAfterFlick = camera.quaternion.angleTo(presetQuat);
+      expect(distAfterFlick).toBeGreaterThan(0.4);
+
+      controller.applyPreset(PRESET_REGISTRY.leo);
+      controller.update(0.016, state, ephemeris);
+      const distNextFrame = camera.quaternion.angleTo(presetQuat);
+      expect(distNextFrame).toBeLessThan(distAfterFlick);
+
+      controller.dispose();
+    });
   });
 });
