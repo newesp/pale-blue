@@ -1,0 +1,5 @@
+Texture Attribution:
+- earth_day_8k.jpg, earth_night_8k.jpg, earth_clouds_8k.jpg, moon_2k.jpg:
+  Solar System Scope (https://www.solarsystemscope.com/textures/), derived from NASA Visible Earth / Blue Marble / Black Marble / LRO data, licensed under CC BY 4.0.
+- earth_specular_2k.jpg, earth_normal_2k.jpg:
+  Three.js official planet textures (https://github.com/mrdoob/three.js/tree/dev/examples/textures/planets), derived from NASA imagery (MIT / Public Domain).
