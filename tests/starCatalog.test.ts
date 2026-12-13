@@ -7,6 +7,8 @@ import {
 } from '../src/layers/CelestialLayer';
 import { AtmosphereLayer } from '../src/layers/AtmosphereLayer';
 import { AuroraLayer } from '../src/layers/AuroraLayer';
+import { CloudWeatherLayer } from '../src/layers/CloudWeatherLayer';
+import { EarthSurfaceLayer } from '../src/layers/EarthSurfaceLayer';
 import { computeEphemeris } from '../src/domain/ephemeris';
 import type { FrameContext } from '../src/domain/types';
 
@@ -149,5 +151,104 @@ describe('space, atmosphere, and aurora scene layers', () => {
     atmosphere.dispose();
     aurora.dispose();
     moonTexture.dispose();
+  });
+
+  it('culls airglow above 6,500 km, culls aurora above 30,000 km, and enforces optimized mesh budgets', () => {
+    const dummyTex = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+    const celestial = new CelestialLayer(dummyTex);
+    const earth = new EarthSurfaceLayer({
+      day: dummyTex,
+      night: dummyTex,
+      clouds: dummyTex,
+      specular: dummyTex,
+      normal: dummyTex,
+    });
+    const clouds = new CloudWeatherLayer(dummyTex);
+    const atmosphere = new AtmosphereLayer();
+    const aurora = new AuroraLayer();
+
+    const milkyWayMesh = celestial.group.children[0];
+    const starPoints = celestial.group.children[1];
+    const moonMesh = celestial.group.children[3];
+    expect(moonMesh?.renderOrder).toBe(0);
+    expect(earth.group.children[0]?.renderOrder).toBe(1);
+    expect(milkyWayMesh?.renderOrder).toBe(2);
+    expect(starPoints?.renderOrder).toBe(-10);
+
+    const countTriangles = (root: THREE.Object3D): number => {
+      let tris = 0;
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          const idx = obj.geometry.getIndex();
+          const pos = obj.geometry.getAttribute('position');
+          if (idx) {
+            tris += idx.count / 3;
+          } else if (pos) {
+            tris += pos.count / 3;
+          }
+        }
+      });
+      return tris;
+    };
+
+    const countVertices = (root: THREE.Object3D): number => {
+      let verts = 0;
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          const pos = obj.geometry.getAttribute('position');
+          if (pos) verts += pos.count;
+        }
+      });
+      return verts;
+    };
+
+    // Three.js SphereGeometry(r, W, H) emits 1 triangle per width segment on both polar cap rows -> W * (H - 1) * 2 tris
+    expect(countTriangles(earth.group)).toBe(96 * 63 * 2);
+    expect(countTriangles(clouds.group)).toBe(96 * 63 * 2);
+    expect(countTriangles(atmosphere.group)).toBe(2 * 64 * 47 * 2);
+    expect(countTriangles(aurora.group)).toBe(2 * 6 * 128 * 6 * 2);
+    expect(countVertices(aurora.group)).toBe(2 * 6 * 129 * 7);
+
+    const atmoMesh = atmosphere.group.children[0];
+    const airglowMesh = atmosphere.group.children[1];
+    expect(atmoMesh).toBeDefined();
+    expect(airglowMesh).toBeDefined();
+
+    const leoFrame = createTestFrame();
+    atmosphere.update(leoFrame);
+    aurora.update(leoFrame);
+    expect(airglowMesh?.visible).toBe(true);
+    expect(aurora.group.visible).toBe(true);
+
+    const meoFrame: FrameContext = {
+      ...leoFrame,
+      telemetry: { ...leoFrame.telemetry, altitudeKm: 8000, regime: 'MEO' },
+    };
+    atmosphere.update(meoFrame);
+    aurora.update(meoFrame);
+    expect(atmoMesh?.visible).toBe(true);
+    expect(airglowMesh?.visible).toBe(false);
+    expect(aurora.group.visible).toBe(true);
+
+    const geoFrame: FrameContext = {
+      ...leoFrame,
+      telemetry: { ...leoFrame.telemetry, altitudeKm: 35786, regime: 'GEO' },
+    };
+    atmosphere.update(geoFrame);
+    aurora.update(geoFrame);
+    expect(airglowMesh?.visible).toBe(false);
+    expect(aurora.group.visible).toBe(false);
+
+    atmosphere.update(leoFrame);
+    aurora.update(leoFrame);
+    expect(airglowMesh?.visible).toBe(true);
+    expect(aurora.group.visible).toBe(true);
+
+    celestial.dispose();
+    earth.dispose();
+    clouds.dispose();
+    atmosphere.dispose();
+    aurora.dispose();
+    dummyTex.dispose();
   });
 });

@@ -27,6 +27,22 @@ const EXPOSURE_SUNLIT = 0.96;
 const EXPOSURE_NIGHT = 1.18;
 const EXPOSURE_ADAPT_RATE = 3.0;
 
+export const MAX_RENDER_PIXELS = 3_686_400;
+export const MAX_EFFECTIVE_DPR = 1.75;
+
+export function computeEffectivePixelRatio(
+  width: number,
+  height: number,
+  devicePixelRatio: number
+): number {
+  const safeDpr =
+    Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
+  const safeArea = Math.max(1, width * height);
+  const budgetDpr = Math.sqrt(MAX_RENDER_PIXELS / safeArea);
+  const capped = Math.min(safeDpr, MAX_EFFECTIVE_DPR, budgetDpr);
+  return safeDpr >= 1 ? Math.max(1, capped) : capped;
+}
+
 export class PaleBlueEngine {
   private readonly container: HTMLElement;
   private readonly scene: THREE.Scene;
@@ -76,23 +92,31 @@ export class PaleBlueEngine {
     this.camera.updateProjectionMatrix();
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: false,
+      stencil: false,
+      alpha: false,
       powerPreference: 'high-performance',
     });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+    const pixelRatio = computeEffectivePixelRatio(
+      width,
+      height,
+      window.devicePixelRatio || 1
+    );
+    this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
     this.container.appendChild(this.renderer.domElement);
 
-    const pixelRatio = this.renderer.getPixelRatio();
     this.renderTarget = new THREE.WebGLRenderTarget(
       Math.max(1, Math.floor(width * pixelRatio)),
       Math.max(1, Math.floor(height * pixelRatio)),
       {
         type: THREE.HalfFloatType,
         samples: 4,
+        stencilBuffer: false,
       }
     );
 
@@ -100,12 +124,20 @@ export class PaleBlueEngine {
     this.composer.setPixelRatio(pixelRatio);
     this.composer.setSize(width, height);
     const renderPass = new RenderPass(this.scene, this.camera);
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.36, 0.45, 0.86);
+    // UnrealBloomPass.setSize(w, h) internally halves (w/2, h/2) for renderTargetBright and mip 0;
+    // passing 1x CSS (width, height) runs bloom at true half-CSS resolution without quarter-res mip blockiness.
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(width, height),
+      0.36,
+      0.45,
+      0.86
+    );
     const outputPass = new OutputPass();
 
     this.composer.addPass(renderPass);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(outputPass);
+    this.bloomPass.setSize(width, height);
 
     const prevOnAltitudeChanged = this.cameraController.onAltitudeChanged;
     this.cameraController.onAltitudeChanged = (km: number) => {
@@ -115,6 +147,59 @@ export class PaleBlueEngine {
     };
 
     window.addEventListener('resize', this.handleResize);
+  }
+
+  getRenderer(): THREE.WebGLRenderer {
+    return this.renderer;
+  }
+
+  async prewarm(textures?: readonly THREE.Texture[]): Promise<void> {
+    if (this.disposed) return;
+
+    if (textures) {
+      for (const texture of textures) {
+        this.renderer.initTexture(texture);
+      }
+    }
+
+    for (const layer of this.layers) {
+      layer.prewarm?.(this.renderer);
+    }
+
+    const savedStates: Array<{
+      readonly object: THREE.Object3D;
+      readonly visible: boolean;
+      readonly frustumCulled: boolean;
+    }> = [];
+
+    this.scene.traverse((object) => {
+      savedStates.push({
+        object,
+        visible: object.visible,
+        frustumCulled: object.frustumCulled,
+      });
+      object.visible = true;
+      object.frustumCulled = false;
+    });
+
+    try {
+      this.scene.updateMatrixWorld(true);
+      this.camera.updateMatrixWorld(true);
+      if (typeof this.renderer.compileAsync === 'function') {
+        try {
+          await this.renderer.compileAsync(this.scene, this.camera);
+        } catch {
+          this.renderer.compile(this.scene, this.camera);
+        }
+      } else {
+        this.renderer.compile(this.scene, this.camera);
+      }
+    } finally {
+      for (const entry of savedStates) {
+        entry.object.visible = entry.visible;
+        entry.object.frustumCulled = entry.frustumCulled;
+      }
+    }
   }
 
   start(): void {
@@ -272,7 +357,11 @@ export class PaleBlueEngine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
 
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const pixelRatio = computeEffectivePixelRatio(
+      width,
+      height,
+      window.devicePixelRatio || 1
+    );
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
     this.composer.setPixelRatio(pixelRatio);

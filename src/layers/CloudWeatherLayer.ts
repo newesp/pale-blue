@@ -85,17 +85,16 @@ const CLOUD_FRAGMENT_SHADER = /* glsl */ `
     return value;
   }
 
-  // 3D Voronoi nearest-cell distance & id for localized orbital thunderstorm lightning cells
   vec2 voronoiStorm(vec3 x) {
-    vec3 n = floor(x);
-    vec3 f = fract(x);
+    vec3 n = floor(x - 0.5);
+    vec3 f = x - n;
 
     float minDistSq = 8.0;
     vec3 bestCell = n;
 
-    for (int k = -1; k <= 1; k++) {
-      for (int j = -1; j <= 1; j++) {
-        for (int i = -1; i <= 1; i++) {
+    for (int k = 0; k <= 1; k++) {
+      for (int j = 0; j <= 1; j++) {
+        for (int i = 0; i <= 1; i++) {
           vec3 g = vec3(float(i), float(j), float(k));
           vec3 cell = n + g;
           vec3 jitter = hash33(cell);
@@ -119,6 +118,9 @@ const CLOUD_FRAGMENT_SHADER = /* glsl */ `
     vec3 localDir = normalize(vLocalDir);
 
     float baseCloud = texture2D(uCloudMap, vUv).r;
+    if (baseCloud < 0.042) {
+      discard;
+    }
 
     // Smooth LEO procedural FBM micro-detail so close-up orbital clouds stay wispy
     float leoDetailWeight = smoothstep(3500.0, 320.0, uAltitudeKm);
@@ -246,7 +248,7 @@ export class CloudWeatherLayer implements SceneLayer {
       uStarExposure: { value: 0.5 },
     };
 
-    this.geometry = new THREE.SphereGeometry(CLOUD_RADIUS, 144, 108);
+    this.geometry = new THREE.SphereGeometry(CLOUD_RADIUS, 96, 64);
     this.material = new THREE.ShaderMaterial({
       vertexShader: CLOUD_VERTEX_SHADER,
       fragmentShader: CLOUD_FRAGMENT_SHADER,
@@ -272,6 +274,12 @@ export class CloudWeatherLayer implements SceneLayer {
     this.uniforms.uTime.value = frame.elapsedSec;
     this.uniforms.uAltitudeKm.value = frame.telemetry.altitudeKm;
     this.uniforms.uStarExposure.value = frame.telemetry.starExposure;
+  }
+
+  replaceCloudTexture(cloudTexture: THREE.Texture): void {
+    cloudTexture.wrapS = THREE.RepeatWrapping;
+    cloudTexture.wrapT = THREE.ClampToEdgeWrapping;
+    this.uniforms.uCloudMap.value = cloudTexture;
   }
 
   dispose(): void {

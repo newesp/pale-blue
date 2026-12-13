@@ -1,7 +1,6 @@
 import './style.css';
 import * as THREE from 'three';
 import { OrbitalCameraController } from './camera/OrbitalCameraController';
-import { TEXTURE_PATHS } from './domain/constants';
 import { PRESET_REGISTRY } from './domain/presets';
 import type { SimulationState } from './domain/types';
 import { PaleBlueEngine } from './engine/PaleBlueEngine';
@@ -10,87 +9,9 @@ import { AuroraLayer } from './layers/AuroraLayer';
 import { CelestialLayer } from './layers/CelestialLayer';
 import { CloudWeatherLayer } from './layers/CloudWeatherLayer';
 import { EarthSurfaceLayer } from './layers/EarthSurfaceLayer';
+import { TextureAssetManager } from './services/textureLoader';
 import { HudController } from './ui/HudController';
 import { LiveEarthViewer } from './ui/LiveEarthViewer';
-
-interface LoadedTextures {
-  readonly earthDay: THREE.Texture;
-  readonly earthNight: THREE.Texture;
-  readonly earthClouds: THREE.Texture;
-  readonly earthSpecular: THREE.Texture;
-  readonly earthNormal: THREE.Texture;
-  readonly moonAlbedo: THREE.Texture;
-}
-
-const TEXTURE_LABELS: Record<string, string> = {
-  [TEXTURE_PATHS.earthDay]: '載入 8K 地表日面影像…',
-  [TEXTURE_PATHS.earthNight]: '載入 8K 夜間城市燈火…',
-  [TEXTURE_PATHS.earthClouds]: '載入 8K 全球雲層…',
-  [TEXTURE_PATHS.earthSpecular]: '載入海洋反照遮罩…',
-  [TEXTURE_PATHS.earthNormal]: '載入地表法線地形…',
-  [TEXTURE_PATHS.moonAlbedo]: '載入月球表面貼圖…',
-};
-
-function configureTexture(
-  texture: THREE.Texture,
-  colorSpace: THREE.ColorSpace,
-  anisotropy: number
-): THREE.Texture {
-  texture.colorSpace = colorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.anisotropy = anisotropy;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-function loadAllTextures(
-  onProgress: (fraction: number, label: string) => void
-): Promise<LoadedTextures> {
-  return new Promise((resolve, reject) => {
-    const manager = new THREE.LoadingManager();
-    const loader = new THREE.TextureLoader(manager);
-
-    manager.onProgress = (url, loaded, total) => {
-      const normalizedPath = url.startsWith(window.location.origin)
-        ? url.slice(window.location.origin.length)
-        : url;
-      const label = TEXTURE_LABELS[normalizedPath] ?? `載入行星貼圖 (${loaded}/${total})…`;
-      onProgress(total > 0 ? loaded / total : 0, label);
-    };
-
-    const loadOne = (path: string): Promise<THREE.Texture> =>
-      new Promise((res, rej) => {
-        loader.load(
-          path,
-          (tex) => res(tex),
-          undefined,
-          () => rej(new Error(`無法載入貼圖：${path}`))
-        );
-      });
-
-    Promise.all([
-      loadOne(TEXTURE_PATHS.earthDay),
-      loadOne(TEXTURE_PATHS.earthNight),
-      loadOne(TEXTURE_PATHS.earthClouds),
-      loadOne(TEXTURE_PATHS.earthSpecular),
-      loadOne(TEXTURE_PATHS.earthNormal),
-      loadOne(TEXTURE_PATHS.moonAlbedo),
-    ])
-      .then(([earthDay, earthNight, earthClouds, earthSpecular, earthNormal, moonAlbedo]) => {
-        const anisotropy = 8;
-        resolve({
-          earthDay: configureTexture(earthDay, THREE.SRGBColorSpace, anisotropy),
-          earthNight: configureTexture(earthNight, THREE.SRGBColorSpace, anisotropy),
-          earthClouds: configureTexture(earthClouds, THREE.NoColorSpace, anisotropy),
-          earthSpecular: configureTexture(earthSpecular, THREE.NoColorSpace, anisotropy),
-          earthNormal: configureTexture(earthNormal, THREE.NoColorSpace, anisotropy),
-          moonAlbedo: configureTexture(moonAlbedo, THREE.SRGBColorSpace, anisotropy),
-        });
-      })
-      .catch(reject);
-  });
-}
 
 async function bootstrap(): Promise<void> {
   const appRoot = document.getElementById('app');
@@ -112,6 +33,7 @@ async function bootstrap(): Promise<void> {
     liveMode: false,
   };
 
+  const textureManager = new TextureAssetManager();
   let engine: PaleBlueEngine | null = null;
   let hudVisible = true;
   let liveMode = false;
@@ -153,11 +75,11 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  hud.setLoadProgress(0.05, '正在載入 8K 地球影像與星空資料…');
+  hud.setLoadProgress(0.05, '正在載入行星影像與星曆資料…');
 
   try {
-    const textures = await loadAllTextures((fraction, label) => {
-      hud.setLoadProgress(Math.max(0.08, fraction * 0.92), label);
+    const textures = await textureManager.loadBootTextures((fraction, label) => {
+      hud.setLoadProgress(Math.max(0.08, fraction * 0.82), label);
     });
 
     const camera = new THREE.PerspectiveCamera(
@@ -169,18 +91,24 @@ async function bootstrap(): Promise<void> {
 
     const cameraController = new OrbitalCameraController(camera, viewportStage, initialPreset);
 
+    const celestialLayer = new CelestialLayer(textures.moonAlbedo);
+    const earthSurfaceLayer = new EarthSurfaceLayer({
+      day: textures.earthDay,
+      night: textures.earthNight,
+      clouds: textures.earthClouds,
+      specular: textures.earthSpecular,
+      normal: textures.earthNormal,
+    });
+    const cloudWeatherLayer = new CloudWeatherLayer(textures.earthClouds);
+    const atmosphereLayer = new AtmosphereLayer();
+    const auroraLayer = new AuroraLayer();
+
     const layers = [
-      new CelestialLayer(textures.moonAlbedo),
-      new EarthSurfaceLayer({
-        day: textures.earthDay,
-        night: textures.earthNight,
-        clouds: textures.earthClouds,
-        specular: textures.earthSpecular,
-        normal: textures.earthNormal,
-      }),
-      new CloudWeatherLayer(textures.earthClouds),
-      new AtmosphereLayer(),
-      new AuroraLayer(),
+      celestialLayer,
+      earthSurfaceLayer,
+      cloudWeatherLayer,
+      atmosphereLayer,
+      auroraLayer,
     ] as const;
 
     engine = new PaleBlueEngine({
@@ -194,25 +122,45 @@ async function bootstrap(): Promise<void> {
       },
     });
 
+    hud.setLoadProgress(0.94, '預熱行星著色器與光學管線…');
+    await engine.prewarm([
+      textures.earthDay,
+      textures.earthNight,
+      textures.earthClouds,
+      textures.earthSpecular,
+      textures.earthNormal,
+      textures.moonAlbedo,
+    ]);
+
     engine.start();
     hud.hideLoading();
+
+    void textureManager.streamHdTextures(engine.getRenderer(), {
+      onEarthDay: (hdDay) => {
+        earthSurfaceLayer.replaceTextures({ day: hdDay });
+      },
+      onEarthNight: (hdNight) => {
+        earthSurfaceLayer.replaceTextures({ night: hdNight });
+      },
+      onEarthClouds: (hdClouds) => {
+        earthSurfaceLayer.replaceTextures({ clouds: hdClouds });
+        cloudWeatherLayer.replaceCloudTexture(hdClouds);
+      },
+    });
 
     window.addEventListener(
       'beforeunload',
       () => {
+        textureManager.dispose();
         engine?.dispose();
         liveViewer.dispose();
         hud.dispose();
-        textures.earthDay.dispose();
-        textures.earthNight.dispose();
-        textures.earthClouds.dispose();
-        textures.earthSpecular.dispose();
-        textures.earthNormal.dispose();
-        textures.moonAlbedo.dispose();
       },
       { once: true }
     );
   } catch (err: unknown) {
+    textureManager.dispose();
+    engine?.dispose();
     const message = err instanceof Error ? err.message : '初始化 WebGL 地球場景失敗';
     hud.showError(message);
   }

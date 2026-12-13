@@ -42,6 +42,7 @@ const EARTH_FRAGMENT_SHADER = /* glsl */ `
   uniform float uCloudHeightRatio;
   uniform float uTime;
   uniform float uStarExposure;
+  uniform float uAltitudeKm;
 
   varying vec2 vUv;
   varying vec3 vWorldNormal;
@@ -82,13 +83,15 @@ const EARTH_FRAGMENT_SHADER = /* glsl */ `
     return mix(nxy0, nxy1, u.z);
   }
 
-  // Screen-space cotangent frame normal perturbation using dFdx/dFdy
-  vec3 perturbNormalScreenSpace(vec3 worldPos, vec3 surfNormal, vec2 uv, vec3 mapN, float strength) {
-    vec3 q0 = dFdx(worldPos);
-    vec3 q1 = dFdy(worldPos);
-    vec2 st0 = dFdx(uv);
-    vec2 st1 = dFdy(uv);
-
+  vec3 perturbNormalScreenSpace(
+    vec3 q0,
+    vec3 q1,
+    vec2 st0,
+    vec2 st1,
+    vec3 surfNormal,
+    vec3 mapN,
+    float strength
+  ) {
     vec3 S = q0 * st1.t - q1 * st0.t;
     vec3 T = -q0 * st1.s + q1 * st0.s;
     float sLen = length(S);
@@ -116,16 +119,6 @@ const EARTH_FRAGMENT_SHADER = /* glsl */ `
     return NdotV / max(NdotV * (1.0 - k) + k, 1e-5);
   }
 
-  float sampleSoftCloudShadow(vec2 shadowUv) {
-    vec2 texel = vec2(0.00055, 0.0011);
-    float c0 = texture2D(uCloudMap, shadowUv).r;
-    float c1 = texture2D(uCloudMap, vec2(fract(shadowUv.x + texel.x), clamp(shadowUv.y + texel.y, 0.001, 0.999))).r;
-    float c2 = texture2D(uCloudMap, vec2(fract(shadowUv.x - texel.x), clamp(shadowUv.y + texel.y, 0.001, 0.999))).r;
-    float c3 = texture2D(uCloudMap, vec2(fract(shadowUv.x + texel.x), clamp(shadowUv.y - texel.y, 0.001, 0.999))).r;
-    float c4 = texture2D(uCloudMap, vec2(fract(shadowUv.x - texel.x), clamp(shadowUv.y - texel.y, 0.001, 0.999))).r;
-    return (c0 * 2.0 + c1 + c2 + c3 + c4) / 6.0;
-  }
-
   void main() {
     vec3 N_geo = normalize(vWorldNormal);
     vec3 L = normalize(uSunDirection);
@@ -135,7 +128,6 @@ const EARTH_FRAGMENT_SHADER = /* glsl */ `
     vec3 dayAlbedo = texture2D(uDayMap, vUv).rgb;
     vec3 nightTex = texture2D(uNightMap, vUv).rgb;
     float oceanMask = smoothstep(0.18, 0.72, texture2D(uSpecularMap, vUv).r);
-    vec3 normalMapSample = texture2D(uNormalMap, vUv).xyz * 2.0 - 1.0;
 
     float NdotL_geo = dot(N_geo, L);
 
@@ -143,13 +135,27 @@ const EARTH_FRAGMENT_SHADER = /* glsl */ `
     float dayRolloff = smoothstep(-0.08, 0.22, NdotL_geo);
     float twilightBand = smoothstep(-0.08, 0.05, NdotL_geo) * smoothstep(0.22, 0.03, NdotL_geo);
 
-    // Emphasize continental mountain relief near the grazing terminator
     float landMask = 1.0 - oceanMask;
-    float bumpStrength = landMask * mix(0.68, 1.55, twilightBand);
-    vec3 N_land = perturbNormalScreenSpace(vWorldPos, N_geo, vUv, normalMapSample, bumpStrength);
-    float NdotL_land = max(dot(N_land, L), 0.0);
+    float NdotL_land = max(NdotL_geo, 0.0);
+    vec3 dPosDx = dFdx(vWorldPos);
+    vec3 dPosDy = dFdy(vWorldPos);
+    vec2 dUvDx = dFdx(vUv);
+    vec2 dUvDy = dFdy(vUv);
+    if (landMask > 0.01 && dayRolloff > 0.001) {
+      vec3 normalMapSample = texture2D(uNormalMap, vUv).xyz * 2.0 - 1.0;
+      float bumpStrength = landMask * mix(0.68, 1.55, twilightBand);
+      vec3 N_land = perturbNormalScreenSpace(
+        dPosDx,
+        dPosDy,
+        dUvDx,
+        dUvDy,
+        N_geo,
+        normalMapSample,
+        bumpStrength
+      );
+      NdotL_land = max(dot(N_land, L), 0.0);
+    }
 
-    // Real-time cloud ground shadow projection along local sun vector
     float cosLat = length(localDir.xz);
     vec3 localEast = cosLat > 0.0005 ? vec3(localDir.z, 0.0, -localDir.x) / cosLat : vec3(0.0, 0.0, -1.0);
     vec3 localNorth = normalize(cross(localDir, localEast));
@@ -163,7 +169,7 @@ const EARTH_FRAGMENT_SHADER = /* glsl */ `
       fract(vUv.x + dEast / (TWO_PI * max(cosLat, 0.22)) - driftU),
       clamp(vUv.y + dNorth / PI, 0.001, 0.999)
     );
-    float projectedCloud = sampleSoftCloudShadow(shadowUv);
+    float projectedCloud = texture2DLodEXT(uCloudMap, shadowUv, 2.0).r;
     float shadowOpacity = smoothstep(0.10, 0.85, projectedCloud) * 0.70 * smoothstep(-0.02, 0.16, NdotL_geo);
     float cloudShadow = 1.0 - shadowOpacity;
 
@@ -176,32 +182,40 @@ const EARTH_FRAGMENT_SHADER = /* glsl */ `
     // Subtle cool sky fill on sunlit shadowed regions so cloud shadows remain natural blue-tinted
     vec3 skyFill = dayAlbedo * vec3(0.08, 0.13, 0.22) * dayRolloff * (1.0 - cloudShadow * 0.65);
 
-    // Physically-inspired GGX ocean specular sun glint with subtle animated micro-wave shimmer
-    float waveA = valueNoise3D(localDir * 145.0 + vec3(uTime * 0.09, -uTime * 0.06, uTime * 0.07));
-    float waveB = valueNoise3D(localDir * 290.0 - vec3(uTime * 0.14, uTime * 0.11, 0.0));
-    float waveMicro = (waveA * 0.65 + waveB * 0.35) - 0.5;
-    float oceanRoughness = clamp(0.20 + waveMicro * 0.08, 0.12, 0.32);
+    vec3 oceanGlint = vec3(0.0);
+    if (oceanMask > 0.01 && NdotL_geo > -0.02) {
+      float oceanRoughness = 0.20;
+      vec3 N_ocean = N_geo;
+      float waveDetail = 1.0 - smoothstep(2500.0, 6000.0, uAltitudeKm);
+      if (waveDetail > 0.005) {
+        float waveA = valueNoise3D(localDir * 145.0 + vec3(uTime * 0.09, -uTime * 0.06, uTime * 0.07));
+        float waveB = valueNoise3D(localDir * 290.0 - vec3(uTime * 0.14, uTime * 0.11, 0.0));
+        float waveMicro = ((waveA * 0.65 + waveB * 0.35) - 0.5) * waveDetail;
+        oceanRoughness = clamp(0.20 + waveMicro * 0.08, 0.12, 0.32);
 
-    float worldCosLat = length(N_geo.xz);
-    vec3 worldEast = worldCosLat > 0.0005 ? vec3(N_geo.z, 0.0, -N_geo.x) / worldCosLat : vec3(0.0, 0.0, -1.0);
-    vec3 worldNorth = normalize(cross(N_geo, worldEast));
-    vec3 N_ocean = normalize(
-      N_geo + (worldEast * (waveA - 0.5) + worldNorth * (waveB - 0.5)) * 0.028 * oceanMask
-    );
-    vec3 H = normalize(L + V);
-    float NdotV = max(dot(N_ocean, V), 0.001);
-    float NdotL_ocean = max(dot(N_ocean, L), 0.0);
-    float NdotH = max(dot(N_ocean, H), 0.0);
-    float VdotH = max(dot(V, H), 0.0);
+        float worldCosLat = length(N_geo.xz);
+        vec3 worldEast = worldCosLat > 0.0005 ? vec3(N_geo.z, 0.0, -N_geo.x) / worldCosLat : vec3(0.0, 0.0, -1.0);
+        vec3 worldNorth = normalize(cross(N_geo, worldEast));
+        N_ocean = normalize(
+          N_geo + (worldEast * (waveA - 0.5) + worldNorth * (waveB - 0.5)) * (0.028 * waveDetail * oceanMask)
+        );
+      }
 
-    float D = distributionGGX(NdotH, oceanRoughness);
-    float G = geometrySchlickGGX(NdotV, oceanRoughness) * geometrySchlickGGX(NdotL_ocean, oceanRoughness);
-    float F = 0.028 + (1.0 - 0.028) * pow(1.0 - VdotH, 5.0);
-    float specBrdf = (D * G * F) / max(4.0 * NdotV * NdotL_ocean, 0.001);
+      vec3 H = normalize(L + V);
+      float NdotV = max(dot(N_ocean, V), 0.001);
+      float NdotL_ocean = max(dot(N_ocean, L), 0.0);
+      float NdotH = max(dot(N_ocean, H), 0.0);
+      float VdotH = max(dot(V, H), 0.0);
 
-    vec3 glintTint = mix(vec3(1.0, 0.96, 0.90), vec3(1.0, 0.62, 0.30), twilightBand * 0.85);
-    float glintGate = oceanMask * smoothstep(-0.02, 0.14, NdotL_geo) * cloudShadow;
-    vec3 oceanGlint = glintTint * min(specBrdf * NdotL_ocean * 1.15, 2.8) * glintGate;
+      float D = distributionGGX(NdotH, oceanRoughness);
+      float G = geometrySchlickGGX(NdotV, oceanRoughness) * geometrySchlickGGX(NdotL_ocean, oceanRoughness);
+      float F = 0.028 + (1.0 - 0.028) * pow(1.0 - VdotH, 5.0);
+      float specBrdf = (D * G * F) / max(4.0 * NdotV * NdotL_ocean, 0.001);
+
+      vec3 glintTint = mix(vec3(1.0, 0.96, 0.90), vec3(1.0, 0.62, 0.30), twilightBand * 0.85);
+      float glintGate = oceanMask * smoothstep(-0.02, 0.14, NdotL_geo) * cloudShadow;
+      oceanGlint = glintTint * min(specBrdf * NdotL_ocean * 1.15, 2.8) * glintGate;
+    }
 
     // Night city lights strictly masked to night & twilight, attenuated beneath thick clouds
     float nightMask = smoothstep(0.08, -0.18, NdotL_geo);
@@ -246,6 +260,7 @@ export class EarthSurfaceLayer implements SceneLayer {
     readonly uCloudHeightRatio: THREE.IUniform<number>;
     readonly uTime: THREE.IUniform<number>;
     readonly uStarExposure: THREE.IUniform<number>;
+    readonly uAltitudeKm: THREE.IUniform<number>;
   };
 
   constructor(textures: EarthSurfaceTextures) {
@@ -268,9 +283,10 @@ export class EarthSurfaceLayer implements SceneLayer {
       uCloudHeightRatio: { value: CLOUD_ALTITUDE_KM / EARTH_RADIUS_KM },
       uTime: { value: 0 },
       uStarExposure: { value: 0.5 },
+      uAltitudeKm: { value: 408 },
     };
 
-    this.geometry = new THREE.SphereGeometry(EARTH_RADIUS, 160, 120);
+    this.geometry = new THREE.SphereGeometry(EARTH_RADIUS, 96, 64);
     this.material = new THREE.ShaderMaterial({
       vertexShader: EARTH_VERTEX_SHADER,
       fragmentShader: EARTH_FRAGMENT_SHADER,
@@ -299,6 +315,27 @@ export class EarthSurfaceLayer implements SceneLayer {
     this.uniforms.uCloudDrift.value = frame.elapsedSec * CLOUD_DRIFT_RAD_PER_SEC;
     this.uniforms.uTime.value = frame.elapsedSec;
     this.uniforms.uStarExposure.value = frame.telemetry.starExposure;
+    this.uniforms.uAltitudeKm.value = frame.telemetry.altitudeKm;
+  }
+
+  replaceTextures(
+    updates: Partial<Pick<EarthSurfaceTextures, 'day' | 'night' | 'clouds'>>
+  ): void {
+    if (updates.day) {
+      updates.day.wrapS = THREE.RepeatWrapping;
+      updates.day.wrapT = THREE.ClampToEdgeWrapping;
+      this.uniforms.uDayMap.value = updates.day;
+    }
+    if (updates.night) {
+      updates.night.wrapS = THREE.RepeatWrapping;
+      updates.night.wrapT = THREE.ClampToEdgeWrapping;
+      this.uniforms.uNightMap.value = updates.night;
+    }
+    if (updates.clouds) {
+      updates.clouds.wrapS = THREE.RepeatWrapping;
+      updates.clouds.wrapT = THREE.ClampToEdgeWrapping;
+      this.uniforms.uCloudMap.value = updates.clouds;
+    }
   }
 
   dispose(): void {

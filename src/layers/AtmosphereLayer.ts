@@ -37,8 +37,8 @@ const vec3 BETA_OZONE = vec3(0.65, 1.88, 0.085);
 const float MIE_G = 0.78;
 const float SUN_INTENSITY = 17.5;
 
-const int PRIMARY_STEPS = 12;
-const int LIGHT_STEPS = 6;
+const int PRIMARY_STEPS = 8;
+const int LIGHT_STEPS = 3;
 
 // Numerically stable ray-sphere intersection using closest-approach vector q
 // to avoid catastrophic cancellation when camera is up to 384,400 km away.
@@ -240,7 +240,7 @@ export class AtmosphereLayer implements SceneLayer {
     this.group.name = this.name;
 
     // 1. Physically-based Rayleigh + Mie atmospheric scattering shell
-    this.atmoGeometry = new THREE.SphereGeometry(ATMOSPHERE_RADIUS, 128, 96);
+    this.atmoGeometry = new THREE.SphereGeometry(ATMOSPHERE_RADIUS, 64, 48);
     this.atmoMaterial = new THREE.ShaderMaterial({
       vertexShader: ATMOSPHERE_VERTEX_SHADER,
       fragmentShader: ATMOSPHERE_FRAGMENT_SHADER,
@@ -257,7 +257,7 @@ export class AtmosphereLayer implements SceneLayer {
     this.group.add(this.atmoMesh);
 
     // 2. Night-side 557.7 nm emerald-green atomic oxygen airglow shell
-    this.airglowGeometry = new THREE.SphereGeometry(AIRGLOW_RADIUS, 96, 64);
+    this.airglowGeometry = new THREE.SphereGeometry(AIRGLOW_RADIUS, 64, 48);
     this.airglowMaterial = new THREE.ShaderMaterial({
       vertexShader: AIRGLOW_VERTEX_SHADER,
       fragmentShader: AIRGLOW_FRAGMENT_SHADER,
@@ -275,6 +275,10 @@ export class AtmosphereLayer implements SceneLayer {
 
   public update(frame: FrameContext): void {
     this.atmoUniforms.uSunDirection.value.copy(frame.ephemeris.sunDirection);
+    const showAirglow = frame.telemetry.altitudeKm < 6500;
+    this.airglowMesh.visible = showAirglow;
+    if (!showAirglow) return;
+
     this.airglowUniforms.uSunDirection.value.copy(frame.ephemeris.sunDirection);
     this.airglowUniforms.uStarExposure.value = frame.telemetry.starExposure;
     this.airglowUniforms.uAltitudeKm.value = frame.telemetry.altitudeKm;

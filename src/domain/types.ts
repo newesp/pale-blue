@@ -66,6 +66,7 @@ export interface FrameContext {
 export interface SceneLayer {
   readonly name: string;
   readonly group: THREE.Object3D;
+  prewarm?(renderer: THREE.WebGLRenderer): void;
   update(frame: FrameContext): void;
   dispose(): void;
 }

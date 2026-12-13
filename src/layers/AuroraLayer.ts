@@ -8,8 +8,8 @@ import {
 import { latLonDegToLocalUnit } from '../domain/ephemeris';
 import type { FrameContext, SceneLayer } from '../domain/types';
 
-const AZIMUTH_SEGMENTS = 220;
-const VERTICAL_SEGMENTS = 20;
+const AZIMUTH_SEGMENTS = 128;
+const VERTICAL_SEGMENTS = 6;
 const RIBBONS_PER_POLE = 6;
 const DEG_TO_RAD = Math.PI / 180;
 const TWO_PI = Math.PI * 2;
@@ -169,11 +169,9 @@ void main() {
   // Fine vertical magnetic-field-aligned ray striations
   float rayCoarse = snoise(vec3(ring * 15.0 + vec2(uTime * 0.14, 0.0), vSeed * 3.9 + h * 0.22));
   float rayFine = snoise(vec3(ring * 34.0 - vec2(0.0, uTime * 0.22), vSeed * 6.3 + h * 0.38));
-  float rayShimmer = snoise(vec3(ring * 52.0 + vec2(uTime * 0.35, -uTime * 0.28), vSeed * 9.1 + h * 0.55));
   float rays = clamp(
-    0.32 + 0.55 * smoothstep(-0.15, 0.78, rayCoarse) +
-    0.34 * smoothstep(0.05, 0.85, rayFine) +
-    0.16 * smoothstep(0.15, 0.90, rayShimmer),
+    0.32 + 0.63 * smoothstep(-0.15, 0.78, rayCoarse) +
+    0.42 * smoothstep(0.05, 0.85, rayFine),
     0.0,
     1.5
   );
@@ -384,6 +382,10 @@ export class AuroraLayer implements SceneLayer {
   }
 
   public update(frame: FrameContext): void {
+    const visible = frame.telemetry.altitudeKm < 30000;
+    this.group.visible = visible;
+    if (!visible) return;
+
     this.earthAlignedGroup.rotation.y = frame.ephemeris.earthRotationRad;
     this.uniforms.uTime.value = frame.elapsedSec;
     this.uniforms.uSunDirection.value.copy(frame.ephemeris.sunDirection);

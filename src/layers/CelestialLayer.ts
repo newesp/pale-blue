@@ -301,13 +301,10 @@ void main() {
 }
 `;
 
-const MILKY_WAY_FRAGMENT_SHADER = /* glsl */ `
+const MILKY_WAY_RADIANCE_GLSL = /* glsl */ `
 uniform vec3 uGalacticX;
 uniform vec3 uGalacticY;
 uniform vec3 uGalacticZ;
-uniform float uStarExposure;
-
-varying vec3 vDir;
 
 float hash31(vec3 p) {
   p = fract(p * 0.1031);
@@ -351,8 +348,7 @@ float fbm(vec3 p) {
   return sum;
 }
 
-void main() {
-  vec3 d = normalize(vDir);
+vec3 computeMilkyWayRadiance(vec3 d) {
   // Transform ECI direction to IAU J2000 Galactic frame
   vec3 g = vec3(dot(d, uGalacticX), dot(d, uGalacticY), dot(d, uGalacticZ));
   float b = asin(clamp(g.z, -1.0, 1.0));
@@ -396,7 +392,18 @@ void main() {
   float nebulaMask = smoothstep(0.64, 0.86, cloudFine) * narrowBand * (0.4 + 0.6 * coreLong);
   vec3 nebulaHint = vec3(0.75, 0.32, 0.46) * nebulaMask * 0.12;
 
-  vec3 milkyWay = (coolSpiral * 0.13 + warmCore * 0.20 + nebulaHint) * (1.0 - dustAbsorption);
+  return (coolSpiral * 0.13 + warmCore * 0.20 + nebulaHint) * (1.0 - dustAbsorption);
+}
+`;
+
+const MILKY_WAY_FRAGMENT_SHADER = /* glsl */ `
+${MILKY_WAY_RADIANCE_GLSL}
+uniform float uStarExposure;
+
+varying vec3 vDir;
+
+void main() {
+  vec3 milkyWay = computeMilkyWayRadiance(normalize(vDir));
 
   // Photographic exposure scaling: nearly black in daylight glare, rich on night side / deep space
   float exposureScale = clamp(uStarExposure * 0.44, 0.05, 1.75);
@@ -404,6 +411,29 @@ void main() {
   vec3 finalColor = deepSpace + milkyWay * exposureScale;
 
   gl_FragColor = vec4(finalColor, 1.0);
+}
+`;
+
+const MILKY_WAY_BAKE_FRAGMENT_SHADER = /* glsl */ `
+${MILKY_WAY_RADIANCE_GLSL}
+varying vec3 vDir;
+
+void main() {
+  gl_FragColor = vec4(computeMilkyWayRadiance(normalize(vDir)), 1.0);
+}
+`;
+
+const MILKY_WAY_BAKED_FRAGMENT_SHADER = /* glsl */ `
+uniform samplerCube uMilkyWayCube;
+uniform float uStarExposure;
+
+varying vec3 vDir;
+
+void main() {
+  vec3 milkyWay = textureCube(uMilkyWayCube, normalize(vDir)).rgb;
+  float exposureScale = clamp(uStarExposure * 0.44, 0.05, 1.75);
+  vec3 deepSpace = vec3(0.0007, 0.0011, 0.0020);
+  gl_FragColor = vec4(deepSpace + milkyWay * exposureScale, 1.0);
 }
 `;
 
@@ -517,13 +547,15 @@ export class CelestialLayer implements SceneLayer {
   public readonly group = new THREE.Group();
 
   private readonly milkyWayGeometry: THREE.SphereGeometry;
-  private readonly milkyWayMaterial: THREE.ShaderMaterial;
+  private milkyWayMaterial: THREE.ShaderMaterial;
   private readonly milkyWayMesh: THREE.Mesh;
+  private milkyWayCubeTarget: THREE.WebGLCubeRenderTarget | null = null;
+  private readonly milkyWayExposureUniform: THREE.IUniform<number> = { value: 1.0 };
   private readonly milkyWayUniforms = {
     uGalacticX: { value: GALACTIC_X.clone() },
     uGalacticY: { value: GALACTIC_Y.clone() },
     uGalacticZ: { value: GALACTIC_Z.clone() },
-    uStarExposure: { value: 1.0 },
+    uStarExposure: this.milkyWayExposureUniform,
   };
 
   private readonly starGeometry: THREE.BufferGeometry;
@@ -564,7 +596,7 @@ export class CelestialLayer implements SceneLayer {
     });
     this.milkyWayMesh = new THREE.Mesh(this.milkyWayGeometry, this.milkyWayMaterial);
     this.milkyWayMesh.frustumCulled = false;
-    this.milkyWayMesh.renderOrder = -11;
+    this.milkyWayMesh.renderOrder = 2;
     this.group.add(this.milkyWayMesh);
 
     // 2. Real bright star catalog + seeded galactic background starfield
@@ -715,6 +747,68 @@ export class CelestialLayer implements SceneLayer {
     return geometry;
   }
 
+  public prewarm(renderer: THREE.WebGLRenderer): void {
+    if (this.milkyWayCubeTarget !== null) return;
+
+    const cubeTarget = new THREE.WebGLCubeRenderTarget(512, {
+      type: THREE.HalfFloatType,
+      generateMipmaps: false,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+      stencilBuffer: false,
+    });
+
+    const bakeScene = new THREE.Scene();
+    const bakeGeometry = new THREE.SphereGeometry(10, 32, 24);
+    const bakeMaterial = new THREE.ShaderMaterial({
+      vertexShader: MILKY_WAY_VERTEX_SHADER,
+      fragmentShader: MILKY_WAY_BAKE_FRAGMENT_SHADER,
+      uniforms: {
+        uGalacticX: { value: GALACTIC_X.clone() },
+        uGalacticY: { value: GALACTIC_Y.clone() },
+        uGalacticZ: { value: GALACTIC_Z.clone() },
+      },
+      side: THREE.BackSide,
+      depthWrite: false,
+      depthTest: false,
+      toneMapped: false,
+    });
+    bakeScene.add(new THREE.Mesh(bakeGeometry, bakeMaterial));
+
+    const prevAutoClear = renderer.autoClear;
+    const prevToneMapping = renderer.toneMapping;
+    try {
+      renderer.autoClear = true;
+      renderer.toneMapping = THREE.NoToneMapping;
+      const cubeCamera = new THREE.CubeCamera(0.1, 100, cubeTarget);
+      cubeCamera.update(renderer, bakeScene);
+    } finally {
+      renderer.autoClear = prevAutoClear;
+      renderer.toneMapping = prevToneMapping;
+      bakeGeometry.dispose();
+      bakeMaterial.dispose();
+    }
+
+    const bakedMaterial = new THREE.ShaderMaterial({
+      vertexShader: MILKY_WAY_VERTEX_SHADER,
+      fragmentShader: MILKY_WAY_BAKED_FRAGMENT_SHADER,
+      uniforms: {
+        uMilkyWayCube: { value: cubeTarget.texture },
+        uStarExposure: this.milkyWayExposureUniform,
+      },
+      side: THREE.BackSide,
+      depthWrite: false,
+      depthTest: true,
+    });
+
+    const prevMaterial = this.milkyWayMaterial;
+    this.milkyWayMaterial = bakedMaterial;
+    this.milkyWayMesh.material = bakedMaterial;
+    this.milkyWayCubeTarget = cubeTarget;
+    prevMaterial.dispose();
+  }
+
   public update(frame: FrameContext): void {
     const camPos = frame.camera.position;
 
@@ -745,6 +839,8 @@ export class CelestialLayer implements SceneLayer {
   public dispose(): void {
     this.milkyWayGeometry.dispose();
     this.milkyWayMaterial.dispose();
+    this.milkyWayCubeTarget?.dispose();
+    this.milkyWayCubeTarget = null;
     this.starGeometry.dispose();
     this.starMaterial.dispose();
     this.sunGeometry.dispose();

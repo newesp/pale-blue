@@ -45,11 +45,19 @@ export const ISS_INCLINATION_RAD = (51.64 * Math.PI) / 180;
 export const GEOMAG_NORTH_LAT_DEG = 80.7;
 export const GEOMAG_NORTH_LON_DEG = -72.7;
 
-export const TEXTURE_PATHS = {
-  earthDay: '/textures/earth_day_8k.jpg',
-  earthNight: '/textures/earth_night_8k.jpg',
-  earthClouds: '/textures/earth_clouds_8k.jpg',
-  earthSpecular: '/textures/earth_specular_2k.jpg',
-  earthNormal: '/textures/earth_normal_2k.jpg',
-  moonAlbedo: '/textures/moon_2k.jpg',
+export const BOOT_TEXTURE_PATHS = {
+  earthDay: '/textures/earth_day_2k_preview.webp',
+  earthNight: '/textures/earth_night_1k_preview.webp',
+  earthClouds: '/textures/earth_clouds_1k_preview.webp',
+  earthSpecular: '/textures/earth_specular_2k.webp',
+  earthNormal: '/textures/earth_normal_2k.webp',
+  moonAlbedo: '/textures/moon_1k.webp',
 } as const;
+
+export const HD_TEXTURE_PATHS = {
+  earthDay: '/textures/earth_day_4k.webp',
+  earthNight: '/textures/earth_night_4k.webp',
+  earthClouds: '/textures/earth_clouds_4k.webp',
+} as const;
+
+export const TEXTURE_PATHS = BOOT_TEXTURE_PATHS;
