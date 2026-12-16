@@ -160,10 +160,23 @@ body,
   transform: translateY(6px);
 }
 
+/* Top Bar Container (prevents telemetry & actions from colliding) */
+.hud-top-bar {
+  position: fixed;
+  top: max(20px, env(safe-area-inset-top));
+  left: max(24px, env(safe-area-inset-left));
+  right: max(24px, env(safe-area-inset-right));
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  pointer-events: none;
+}
+
 /* Top-Left Telemetry */
 .hud-telemetry {
-  top: 20px;
-  left: 24px;
+  position: relative;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -245,9 +258,10 @@ body,
 
 /* Top-Right Action Toggles */
 .hud-top-actions {
-  top: 20px;
-  right: 24px;
+  position: relative;
+  flex-shrink: 0;
   display: flex;
+  align-items: center;
   gap: 6px;
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);
@@ -467,21 +481,112 @@ input[type="range"] {
   color: var(--accent-error);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 860px) {
+  .hud-top-bar {
+    top: max(12px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
   .hud-telemetry {
-    top: 12px;
-    left: 12px;
+    gap: 6px;
+  }
+
+  .metrics {
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+    padding: 8px 12px;
   }
 
   .hud-top-actions {
-    top: 12px;
-    right: 12px;
+    width: 100%;
     flex-wrap: wrap;
-    justify-content: flex-end;
-    max-width: 55vw;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .hud-top-actions .btn {
+    flex: 1 1 auto;
+    text-align: center;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 720px) {
+  .sliders {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+}
+
+@media (max-width: 560px) {
+  .brand h1 {
+    font-size: 12px;
+    letter-spacing: 0.18em;
+  }
+
+  .metrics {
+    font-size: 11px;
+    padding: 8px 10px;
+    gap: 5px 10px;
+  }
+
+  .metric-value {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .hud-top-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+    padding: 4px;
+  }
+
+  .pale-blue-hud.live-mode .hud-top-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .hud-top-actions .btn {
+    padding: 6px 8px;
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .hud-bottom-dock {
+    bottom: max(12px, env(safe-area-inset-bottom));
+    width: calc(100vw - 24px);
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .presets {
+    gap: 5px;
+  }
+
+  .preset-btn {
+    padding: 5px 10px;
+    font-size: 11px;
   }
 
   .sliders {
-    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .hint-bar {
+    display: none;
+  }
+
+  .hud-restore-pill {
+    bottom: max(12px, env(safe-area-inset-bottom));
+    right: max(12px, env(safe-area-inset-right));
   }
 }

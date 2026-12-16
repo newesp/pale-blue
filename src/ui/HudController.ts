@@ -422,9 +422,12 @@ export class HudController {
     this.setClassFlag(this.btnLive, 'live-active', false);
     this.setClassFlag(this.btnLive, 'live-error', false);
 
+    const topBar = document.createElement('div');
+    topBar.className = 'hud-top-bar';
+    topBar.append(telemetryHeader, topActions);
+
     this.hudRoot.append(
-      telemetryHeader,
-      topActions,
+      topBar,
       bottomDock,
       this.restorePill,
       this.loadingOverlay
