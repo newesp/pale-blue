@@ -1,3 +1,4 @@
+import { isTimeScale } from '@pale-blue/shared';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -10,8 +11,11 @@ import { PRESET_REGISTRY } from '../domain/presets';
 import type {
   CameraPresetId,
   CameraTelemetry,
+  CameraTelemetrySnapshot,
   SceneLayer,
+  SimulationCoreState,
   SimulationState,
+  TimeScale,
 } from '../domain/types';
 
 export interface PaleBlueEngineOptions {
@@ -20,7 +24,10 @@ export interface PaleBlueEngineOptions {
   readonly cameraController: OrbitalCameraController;
   readonly layers: readonly SceneLayer[];
   readonly initialState: SimulationState;
+  readonly maxPixelRatio?: number;
   readonly onTelemetry?: (telemetry: CameraTelemetry, state: Readonly<SimulationState>) => void;
+  readonly onContextLost?: () => void;
+  readonly onContextRestored?: () => void;
 }
 
 const EXPOSURE_SUNLIT = 0.96;
@@ -33,14 +40,28 @@ export const MAX_EFFECTIVE_DPR = 1.75;
 export function computeEffectivePixelRatio(
   width: number,
   height: number,
-  devicePixelRatio: number
+  devicePixelRatio: number,
+  maxPixelRatio: number = MAX_EFFECTIVE_DPR
 ): number {
   const safeDpr =
     Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
+  const safeMaxDpr =
+    Number.isFinite(maxPixelRatio) && maxPixelRatio > 0 ? maxPixelRatio : MAX_EFFECTIVE_DPR;
   const safeArea = Math.max(1, width * height);
   const budgetDpr = Math.sqrt(MAX_RENDER_PIXELS / safeArea);
-  const capped = Math.min(safeDpr, MAX_EFFECTIVE_DPR, budgetDpr);
-  return safeDpr >= 1 ? Math.max(1, capped) : capped;
+  const capped = Math.min(safeDpr, safeMaxDpr, budgetDpr);
+  const minDpr = Math.min(1, safeMaxDpr);
+  return safeDpr >= 1 ? Math.max(minDpr, capped) : capped;
+}
+
+export function toCameraTelemetrySnapshot(telemetry: CameraTelemetry): CameraTelemetrySnapshot {
+  return {
+    altitudeKm: telemetry.altitudeKm,
+    orbitalSpeedKmS: telemetry.orbitalSpeedKmS,
+    subSatelliteLatDeg: telemetry.subSatelliteLatDeg,
+    subSatelliteLonDeg: telemetry.subSatelliteLonDeg,
+    regime: telemetry.regime,
+  };
 }
 
 export class PaleBlueEngine {
@@ -49,10 +70,13 @@ export class PaleBlueEngine {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly cameraController: OrbitalCameraController;
   private readonly layers: readonly SceneLayer[];
+  private readonly maxPixelRatio: number;
   private readonly onTelemetry?: (
     telemetry: CameraTelemetry,
     state: Readonly<SimulationState>
   ) => void;
+  private readonly onContextLost?: () => void;
+  private readonly onContextRestored?: () => void;
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly renderTarget: THREE.WebGLRenderTarget;
@@ -65,6 +89,7 @@ export class PaleBlueEngine {
     moonPosition: new THREE.Vector3(),
   };
 
+  private latestTelemetry: CameraTelemetry | null = null;
   private rafId: number | null = null;
   private lastTimestampMs: number | null = null;
   private elapsedSec = 0;
@@ -75,7 +100,10 @@ export class PaleBlueEngine {
     this.camera = options.camera;
     this.cameraController = options.cameraController;
     this.layers = options.layers;
+    this.maxPixelRatio = options.maxPixelRatio ?? MAX_EFFECTIVE_DPR;
     this.onTelemetry = options.onTelemetry;
+    this.onContextLost = options.onContextLost;
+    this.onContextRestored = options.onContextRestored;
     this.state = { ...options.initialState };
 
     this.scene = new THREE.Scene();
@@ -104,7 +132,8 @@ export class PaleBlueEngine {
     const pixelRatio = computeEffectivePixelRatio(
       width,
       height,
-      window.devicePixelRatio || 1
+      window.devicePixelRatio || 1,
+      this.maxPixelRatio
     );
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
@@ -147,6 +176,12 @@ export class PaleBlueEngine {
     };
 
     window.addEventListener('resize', this.handleResize);
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost, false);
+    this.renderer.domElement.addEventListener(
+      'webglcontextrestored',
+      this.handleContextRestored,
+      false
+    );
   }
 
   getRenderer(): THREE.WebGLRenderer {
@@ -237,6 +272,15 @@ export class PaleBlueEngine {
     this.state.utcMinutes = ((min % 1440) + 1440) % 1440;
   }
 
+  setDayOfYear(day: number): void {
+    if (!Number.isFinite(day)) return;
+    this.state.dayOfYear = Math.max(1, Math.min(366, day));
+  }
+
+  setCruise(enabled: boolean): void {
+    this.state.cruiseEnabled = enabled;
+  }
+
   toggleCruise(): boolean {
     this.state.cruiseEnabled = !this.state.cruiseEnabled;
     return this.state.cruiseEnabled;
@@ -247,6 +291,28 @@ export class PaleBlueEngine {
     this.state.timeScale = scale;
   }
 
+  applyCoreState(core: SimulationCoreState): void {
+    if (core.activePreset !== null) {
+      this.applyPreset(core.activePreset);
+    }
+    const clampedAltitude = Math.max(MIN_ALTITUDE_KM, Math.min(MAX_ALTITUDE_KM, core.altitudeKm));
+    this.state.altitudeKm = clampedAltitude;
+    this.cameraController.setAltitudeKm(clampedAltitude);
+    this.setUtcMinutes(core.utcMinutes);
+    this.setDayOfYear(core.dayOfYear);
+    this.setTimeScale(core.timeScale);
+    this.setCruise(core.cruiseEnabled);
+    this.state.activePreset = core.activePreset;
+  }
+
+  setPaused(paused: boolean): void {
+    if (paused) {
+      this.stop();
+    } else {
+      this.start();
+    }
+  }
+
   toggleLiveMode(): boolean {
     this.setLiveMode(!this.state.liveMode);
     return this.state.liveMode;
@@ -255,11 +321,7 @@ export class PaleBlueEngine {
   setLiveMode(enabled: boolean): void {
     if (this.state.liveMode === enabled) return;
     this.state.liveMode = enabled;
-    if (enabled) {
-      this.stop();
-    } else {
-      this.start();
-    }
+    this.setPaused(enabled);
   }
 
   toggleHud(): boolean {
@@ -271,12 +333,44 @@ export class PaleBlueEngine {
     return this.state;
   }
 
+  getCoreState(): SimulationCoreState {
+    const timeScale: TimeScale = isTimeScale(this.state.timeScale) ? this.state.timeScale : 1;
+    return {
+      altitudeKm: this.state.altitudeKm,
+      utcMinutes: this.state.utcMinutes,
+      dayOfYear: this.state.dayOfYear,
+      timeScale,
+      cruiseEnabled: this.state.cruiseEnabled,
+      activePreset: this.state.activePreset,
+    };
+  }
+
+  getTelemetrySnapshot(): CameraTelemetrySnapshot {
+    if (this.latestTelemetry !== null) {
+      return toCameraTelemetrySnapshot(this.latestTelemetry);
+    }
+    const ephemeris = computeEphemeris(
+      this.state.utcMinutes,
+      this.state.dayOfYear,
+      this.ephemerisScratch
+    );
+    const telemetry = this.cameraController.update(0, this.state, ephemeris);
+    this.latestTelemetry = telemetry;
+    return toCameraTelemetrySnapshot(telemetry);
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.stop();
 
     window.removeEventListener('resize', this.handleResize);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost, false);
+    this.renderer.domElement.removeEventListener(
+      'webglcontextrestored',
+      this.handleContextRestored,
+      false
+    );
 
     for (const layer of this.layers) {
       layer.dispose();
@@ -314,6 +408,7 @@ export class PaleBlueEngine {
     );
 
     const telemetry = this.cameraController.update(deltaSec, this.state, ephemeris);
+    this.latestTelemetry = telemetry;
     this.state.altitudeKm = telemetry.altitudeKm;
 
     // Scale near plane proportionally with altitude for full depth precision from LEO to lunar distance
@@ -360,12 +455,23 @@ export class PaleBlueEngine {
     const pixelRatio = computeEffectivePixelRatio(
       width,
       height,
-      window.devicePixelRatio || 1
+      window.devicePixelRatio || 1,
+      this.maxPixelRatio
     );
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
     this.composer.setPixelRatio(pixelRatio);
     this.composer.setSize(width, height);
     this.bloomPass.setSize(width, height);
+  };
+
+  private readonly handleContextLost = (event: Event): void => {
+    event.preventDefault();
+    this.stop();
+    this.onContextLost?.();
+  };
+
+  private readonly handleContextRestored = (): void => {
+    this.onContextRestored?.();
   };
 }

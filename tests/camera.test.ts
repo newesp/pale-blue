@@ -171,16 +171,24 @@ describe('OrbitalCameraController', () => {
     class TestPointerEvent extends Event {
       readonly button: number;
       readonly pointerId: number;
+      readonly pointerType: string;
       readonly clientX: number;
       readonly clientY: number;
 
       constructor(
         type: string,
-        init: { button?: number; pointerId?: number; clientX?: number; clientY?: number } = {}
+        init: {
+          button?: number;
+          pointerId?: number;
+          pointerType?: string;
+          clientX?: number;
+          clientY?: number;
+        } = {}
       ) {
         super(type);
         this.button = init.button ?? 0;
         this.pointerId = init.pointerId ?? 1;
+        this.pointerType = init.pointerType ?? 'mouse';
         this.clientX = init.clientX ?? 0;
         this.clientY = init.clientY ?? 0;
       }
@@ -359,6 +367,241 @@ describe('OrbitalCameraController', () => {
       const distNextFrame = camera.quaternion.angleTo(presetQuat);
       expect(distNextFrame).toBeLessThan(distAfterFlick);
 
+      controller.dispose();
+    });
+
+    it('pinch-out decreases altitude and pinch-in increases altitude with clamping at bounds', () => {
+      const { winTarget, createElementTarget } = installMinimalPointerDom();
+      const domEl = createElementTarget();
+      let nowMs = 4000;
+      const altitudeChanges: number[] = [];
+
+      const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.01, 50000);
+      const controller = new OrbitalCameraController(
+        camera,
+        domEl,
+        PRESET_REGISTRY.geo,
+        (km) => altitudeChanges.push(km),
+        () => nowMs
+      );
+
+      const startAltitudeKm = controller.getTargetAltitudeKm();
+
+      // Two touch fingers start 100px apart
+      domEl.dispatchEvent(
+        new TestPointerEvent('pointerdown', {
+          button: -1,
+          pointerId: 10,
+          pointerType: 'touch',
+          clientX: 150,
+          clientY: 200,
+        })
+      );
+      domEl.dispatchEvent(
+        new TestPointerEvent('pointerdown', {
+          button: -1,
+          pointerId: 11,
+          pointerType: 'touch',
+          clientX: 250,
+          clientY: 200,
+        })
+      );
+
+      // Spread fingers apart to 220px (pinch out -> zoom in closer to Earth)
+      nowMs = 4016;
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', {
+          pointerId: 10,
+          pointerType: 'touch',
+          clientX: 90,
+          clientY: 200,
+        })
+      );
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', {
+          pointerId: 11,
+          pointerType: 'touch',
+          clientX: 310,
+          clientY: 200,
+        })
+      );
+
+      const zoomedInKm = controller.getTargetAltitudeKm();
+      expect(zoomedInKm).toBeLessThan(startAltitudeKm);
+      expect(altitudeChanges.length).toBeGreaterThanOrEqual(2);
+      expect(altitudeChanges[altitudeChanges.length - 1]).toBe(zoomedInKm);
+
+      // Pinch fingers together to 50px (pinch in -> zoom out farther from Earth)
+      nowMs = 4032;
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', {
+          pointerId: 10,
+          pointerType: 'touch',
+          clientX: 175,
+          clientY: 200,
+        })
+      );
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', {
+          pointerId: 11,
+          pointerType: 'touch',
+          clientX: 225,
+          clientY: 200,
+        })
+      );
+
+      const zoomedOutKm = controller.getTargetAltitudeKm();
+      expect(zoomedOutKm).toBeGreaterThan(zoomedInKm);
+
+      // Extreme pinch out clamps strictly to MIN_ALTITUDE_KM
+      controller.setAltitudeKm(MIN_ALTITUDE_KM + 20);
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', {
+          pointerId: 10,
+          pointerType: 'touch',
+          clientX: 0,
+          clientY: 200,
+        })
+      );
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', {
+          pointerId: 11,
+          pointerType: 'touch',
+          clientX: 2000,
+          clientY: 200,
+        })
+      );
+      expect(controller.getTargetAltitudeKm()).toBe(MIN_ALTITUDE_KM);
+
+      // Extreme pinch in clamps strictly to MAX_ALTITUDE_KM
+      controller.setAltitudeKm(MAX_ALTITUDE_KM - 1000);
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', {
+          pointerId: 10,
+          pointerType: 'touch',
+          clientX: 990,
+          clientY: 200,
+        })
+      );
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', {
+          pointerId: 11,
+          pointerType: 'touch',
+          clientX: 1010,
+          clientY: 200,
+        })
+      );
+      expect(controller.getTargetAltitudeKm()).toBe(MAX_ALTITUDE_KM);
+
+      controller.dispose();
+    });
+
+    it('cancels drag inertia on 2nd finger down and lifts 1 finger from pinch without camera yaw/pitch snap', () => {
+      const { winTarget, createElementTarget } = installMinimalPointerDom();
+      const domEl = createElementTarget();
+      let nowMs = 6000;
+
+      const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.01, 50000);
+      const controller = new OrbitalCameraController(
+        camera,
+        domEl,
+        PRESET_REGISTRY.leo,
+        undefined,
+        () => nowMs
+      );
+      const state = makeState({ cruiseEnabled: false });
+      const ephemeris = computeEphemeris(300, 165);
+      controller.update(0.016, state, ephemeris);
+
+      // Start a fast single-finger drag
+      domEl.dispatchEvent(
+        new TestPointerEvent('pointerdown', {
+          pointerId: 20,
+          pointerType: 'touch',
+          clientX: 100,
+          clientY: 200,
+        })
+      );
+      nowMs = 6016;
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', {
+          pointerId: 20,
+          pointerType: 'touch',
+          clientX: 180,
+          clientY: 200,
+        })
+      );
+      controller.update(0.016, state, ephemeris);
+
+      // 2nd finger touches down -> enters pinch and zeroes look velocity immediately
+      nowMs = 6020;
+      domEl.dispatchEvent(
+        new TestPointerEvent('pointerdown', {
+          pointerId: 21,
+          pointerType: 'touch',
+          clientX: 320,
+          clientY: 200,
+        })
+      );
+      // Pinch fingers apart
+      nowMs = 6036;
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', {
+          pointerId: 20,
+          pointerType: 'touch',
+          clientX: 140,
+          clientY: 200,
+        })
+      );
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', {
+          pointerId: 21,
+          pointerType: 'touch',
+          clientX: 360,
+          clientY: 200,
+        })
+      );
+
+      // Lift finger 21 (leaving finger 20 at x=140, y=200)
+      nowMs = 6050;
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointerup', {
+          pointerId: 21,
+          pointerType: 'touch',
+          clientX: 360,
+          clientY: 200,
+        })
+      );
+
+      // Step a frame without moving finger 20: look yaw/pitch must NOT jump or coast
+      const postPinchTelemetry = controller.update(0.016, state, ephemeris);
+      const refCamera = new THREE.PerspectiveCamera(48, 16 / 9, 0.01, 50000);
+      const refController = new OrbitalCameraController(refCamera, null, {
+        ...PRESET_REGISTRY.leo,
+        altitudeKm: postPinchTelemetry.altitudeKm,
+        lookYawRad: PRESET_REGISTRY.leo.lookYawRad + 80 * 0.0036,
+        lookPitchRad: PRESET_REGISTRY.leo.lookPitchRad,
+      });
+      refController.update(0.016, state, ephemeris);
+      expect(camera.quaternion.angleTo(refCamera.quaternion)).toBeLessThan(1e-6);
+
+      // Subsequent small drag of 10px from (140, 200) applies only that 10px delta
+      const quatBeforeTinyDrag = camera.quaternion.clone();
+      nowMs = 6082;
+      winTarget.dispatchEvent(
+        new TestPointerEvent('pointermove', {
+          pointerId: 20,
+          pointerType: 'touch',
+          clientX: 150,
+          clientY: 200,
+        })
+      );
+      controller.update(0.016, state, ephemeris);
+      const angleDelta = quatBeforeTinyDrag.angleTo(camera.quaternion);
+      expect(angleDelta).toBeGreaterThan(0.02);
+      expect(angleDelta).toBeLessThan(0.06);
+
+      refController.dispose();
       controller.dispose();
     });
   });

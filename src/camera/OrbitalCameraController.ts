@@ -26,6 +26,8 @@ const TWO_PI = Math.PI * 2;
 const VISUAL_CRUISE_MULTIPLIER = 1.6;
 const LOOK_SENSITIVITY_RAD_PER_PX = 0.0036;
 const MAX_LOOK_PITCH_RAD = (84 * Math.PI) / 180;
+const PINCH_ZOOM_SENSITIVITY = 0.35;
+const MIN_PINCH_DISTANCE_PX = 8;
 
 const ALTITUDE_DAMP_RATE = 6.5;
 const ORBIT_TRANSITION_RATE = 4.8;
@@ -70,6 +72,31 @@ function shortestAngleDelta(fromRad: number, toRad: number): number {
   return diff;
 }
 
+interface PointerCoords {
+  readonly x: number;
+  readonly y: number;
+}
+
+type PointerGestureState =
+  | { readonly kind: 'idle' }
+  | {
+      readonly kind: 'drag';
+      readonly pointerId: number;
+      lastX: number;
+      lastY: number;
+      lastMoveTimeMs: number;
+      hasMoved: boolean;
+    }
+  | {
+      readonly kind: 'pinch';
+      readonly pointerIds: readonly [number, number];
+      lastDistancePx: number;
+    };
+
+function computePointerDistance(a: PointerCoords, b: PointerCoords): number {
+  return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
 export class OrbitalCameraController {
   public onAltitudeChanged?: (km: number) => void;
 
@@ -97,12 +124,8 @@ export class OrbitalCameraController {
   private starExposure = 0.6;
   private hasInitializedExposure = false;
 
-  private dragging = false;
-  private activePointerId: number | null = null;
-  private lastPointerX = 0;
-  private lastPointerY = 0;
-  private lastMoveTimeMs = 0;
-  private hasMovedDuringDrag = false;
+  private readonly activePointers = new Map<number, PointerCoords>();
+  private gesture: PointerGestureState = { kind: 'idle' };
   private yawVelocityRadS = 0;
   private pitchVelocityRadS = 0;
   private readonly nowFn: () => number;
@@ -224,11 +247,14 @@ export class OrbitalCameraController {
     this.ascendingNodeRad += (this.targetAscendingNodeRad - this.ascendingNodeRad) * orbitT;
     this.orbitPhaseRad += (this.targetOrbitPhaseRad - this.orbitPhaseRad) * orbitT;
 
-    if (this.dragging) {
-      if (this.nowFn() - this.lastMoveTimeMs > STATIONARY_RELEASE_THRESHOLD_MS) {
+    if (this.gesture.kind === 'drag') {
+      if (this.nowFn() - this.gesture.lastMoveTimeMs > STATIONARY_RELEASE_THRESHOLD_MS) {
         this.yawVelocityRadS = 0;
         this.pitchVelocityRadS = 0;
       }
+    } else if (this.gesture.kind === 'pinch') {
+      this.yawVelocityRadS = 0;
+      this.pitchVelocityRadS = 0;
     } else if (Math.hypot(this.yawVelocityRadS, this.pitchVelocityRadS) >= INERTIA_STOP_EPSILON) {
       const dYaw = this.yawVelocityRadS * dt;
       const dPitch = this.pitchVelocityRadS * dt;
@@ -295,6 +321,8 @@ export class OrbitalCameraController {
   }
 
   dispose(): void {
+    this.activePointers.clear();
+    this.gesture = { kind: 'idle' };
     if (this.domElement !== null) {
       this.domElement.removeEventListener('pointerdown', this.handlePointerDown);
       this.domElement.removeEventListener('wheel', this.handleWheel);
@@ -416,18 +444,47 @@ export class OrbitalCameraController {
     return clamp(earthInView * apparentSize * sunlitWeight, 0, 1);
   }
 
-  private readonly handlePointerDown = (event: PointerEvent): void => {
-    if (event.button !== 0) return;
-    this.dragging = true;
-    this.activePointerId = event.pointerId;
-    this.lastPointerX = event.clientX;
-    this.lastPointerY = event.clientY;
-    this.lastMoveTimeMs = this.nowFn();
-    this.hasMovedDuringDrag = false;
+  private enterDrag(pointerId: number, coords: PointerCoords): void {
     this.yawVelocityRadS = 0;
     this.pitchVelocityRadS = 0;
     this.targetLookYawRad = this.lookYawRad;
     this.targetLookPitchRad = this.lookPitchRad;
+    this.gesture = {
+      kind: 'drag',
+      pointerId,
+      lastX: coords.x,
+      lastY: coords.y,
+      lastMoveTimeMs: this.nowFn(),
+      hasMoved: false,
+    };
+  }
+
+  private enterPinchFromActivePointers(): void {
+    const entries = Array.from(this.activePointers.entries());
+    const first = entries[0];
+    const second = entries[1];
+    if (!first || !second) {
+      this.gesture = { kind: 'idle' };
+      return;
+    }
+
+    this.yawVelocityRadS = 0;
+    this.pitchVelocityRadS = 0;
+    this.targetLookYawRad = this.lookYawRad;
+    this.targetLookPitchRad = this.lookPitchRad;
+    this.gesture = {
+      kind: 'pinch',
+      pointerIds: [first[0], second[0]],
+      lastDistancePx: computePointerDistance(first[1], second[1]),
+    };
+  }
+
+  private readonly handlePointerDown = (event: PointerEvent): void => {
+    if (event.pointerType !== 'touch' && event.button !== 0) return;
+
+    const coords: PointerCoords = { x: event.clientX, y: event.clientY };
+    this.activePointers.set(event.pointerId, coords);
+
     if (this.domElement !== null && typeof this.domElement.setPointerCapture === 'function') {
       try {
         this.domElement.setPointerCapture(event.pointerId);
@@ -435,62 +492,143 @@ export class OrbitalCameraController {
         // Synthetic or detached pointer events may not support capture
       }
     }
+
+    if (this.activePointers.size === 1) {
+      this.enterDrag(event.pointerId, coords);
+    } else if (this.activePointers.size === 2) {
+      this.enterPinchFromActivePointers();
+    }
   };
 
   private readonly handlePointerMove = (event: PointerEvent): void => {
-    if (!this.dragging) return;
-    if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
+    if (!this.activePointers.has(event.pointerId)) return;
 
-    const dx = event.clientX - this.lastPointerX;
-    const dy = event.clientY - this.lastPointerY;
-    this.lastPointerX = event.clientX;
-    this.lastPointerY = event.clientY;
+    const nextCoords: PointerCoords = { x: event.clientX, y: event.clientY };
+    this.activePointers.set(event.pointerId, nextCoords);
 
-    const now = this.nowFn();
-    const elapsedMs = now - this.lastMoveTimeMs;
-    this.lastMoveTimeMs = now;
+    switch (this.gesture.kind) {
+      case 'idle':
+        return;
 
-    const deltaYaw = dx * LOOK_SENSITIVITY_RAD_PER_PX;
-    const nextPitch = clamp(
-      this.lookPitchRad + dy * LOOK_SENSITIVITY_RAD_PER_PX,
-      -MAX_LOOK_PITCH_RAD,
-      MAX_LOOK_PITCH_RAD
-    );
-    const deltaPitch = nextPitch - this.lookPitchRad;
+      case 'drag': {
+        if (event.pointerId !== this.gesture.pointerId) return;
 
-    this.lookYawRad += deltaYaw;
-    this.targetLookYawRad = this.lookYawRad;
-    this.lookPitchRad = nextPitch;
-    this.targetLookPitchRad = nextPitch;
+        const dx = nextCoords.x - this.gesture.lastX;
+        const dy = nextCoords.y - this.gesture.lastY;
+        this.gesture.lastX = nextCoords.x;
+        this.gesture.lastY = nextCoords.y;
 
-    const dtSec = clamp(elapsedMs / 1000, MIN_VELOCITY_SAMPLE_SEC, MAX_VELOCITY_SAMPLE_SEC);
-    const instYawVel = clamp(deltaYaw / dtSec, -MAX_LOOK_VELOCITY_RAD_S, MAX_LOOK_VELOCITY_RAD_S);
-    const instPitchVel = clamp(
-      deltaPitch / dtSec,
-      -MAX_LOOK_VELOCITY_RAD_S,
-      MAX_LOOK_VELOCITY_RAD_S
-    );
+        const now = this.nowFn();
+        const elapsedMs = now - this.gesture.lastMoveTimeMs;
+        this.gesture.lastMoveTimeMs = now;
 
-    if (!this.hasMovedDuringDrag || elapsedMs > STATIONARY_RELEASE_THRESHOLD_MS) {
-      this.yawVelocityRadS = instYawVel;
-      this.pitchVelocityRadS = instPitchVel;
-      this.hasMovedDuringDrag = true;
-    } else {
-      this.yawVelocityRadS += (instYawVel - this.yawVelocityRadS) * VELOCITY_SMOOTH_ALPHA;
-      this.pitchVelocityRadS += (instPitchVel - this.pitchVelocityRadS) * VELOCITY_SMOOTH_ALPHA;
+        const deltaYaw = dx * LOOK_SENSITIVITY_RAD_PER_PX;
+        const nextPitch = clamp(
+          this.lookPitchRad + dy * LOOK_SENSITIVITY_RAD_PER_PX,
+          -MAX_LOOK_PITCH_RAD,
+          MAX_LOOK_PITCH_RAD
+        );
+        const deltaPitch = nextPitch - this.lookPitchRad;
+
+        this.lookYawRad += deltaYaw;
+        this.targetLookYawRad = this.lookYawRad;
+        this.lookPitchRad = nextPitch;
+        this.targetLookPitchRad = nextPitch;
+
+        const dtSec = clamp(elapsedMs / 1000, MIN_VELOCITY_SAMPLE_SEC, MAX_VELOCITY_SAMPLE_SEC);
+        const instYawVel = clamp(
+          deltaYaw / dtSec,
+          -MAX_LOOK_VELOCITY_RAD_S,
+          MAX_LOOK_VELOCITY_RAD_S
+        );
+        const instPitchVel = clamp(
+          deltaPitch / dtSec,
+          -MAX_LOOK_VELOCITY_RAD_S,
+          MAX_LOOK_VELOCITY_RAD_S
+        );
+
+        if (!this.gesture.hasMoved || elapsedMs > STATIONARY_RELEASE_THRESHOLD_MS) {
+          this.yawVelocityRadS = instYawVel;
+          this.pitchVelocityRadS = instPitchVel;
+          this.gesture.hasMoved = true;
+        } else {
+          this.yawVelocityRadS += (instYawVel - this.yawVelocityRadS) * VELOCITY_SMOOTH_ALPHA;
+          this.pitchVelocityRadS += (instPitchVel - this.pitchVelocityRadS) * VELOCITY_SMOOTH_ALPHA;
+        }
+        return;
+      }
+
+      case 'pinch': {
+        const [idA, idB] = this.gesture.pointerIds;
+        if (event.pointerId !== idA && event.pointerId !== idB) return;
+
+        const posA = this.activePointers.get(idA);
+        const posB = this.activePointers.get(idB);
+        if (!posA || !posB) return;
+
+        const currentDist = computePointerDistance(posA, posB);
+        const prevDist = this.gesture.lastDistancePx;
+        if (prevDist >= MIN_PINCH_DISTANCE_PX && currentDist >= MIN_PINCH_DISTANCE_PX) {
+          const ratio = currentDist / prevDist;
+          const currentNorm = altitudeKmToNormalized(this.targetAltitudeKm);
+          const nextNorm = clamp(currentNorm - Math.log(ratio) * PINCH_ZOOM_SENSITIVITY, 0, 1);
+          const nextKm = clamp(normalizedToAltitudeKm(nextNorm), MIN_ALTITUDE_KM, MAX_ALTITUDE_KM);
+          this.targetAltitudeKm = nextKm;
+          this.onAltitudeChanged?.(nextKm);
+          this.gesture.lastDistancePx = currentDist;
+        } else if (currentDist >= MIN_PINCH_DISTANCE_PX) {
+          this.gesture.lastDistancePx = currentDist;
+        }
+        return;
+      }
+
+      default: {
+        const _exhaustive: never = this.gesture;
+        return _exhaustive;
+      }
     }
   };
 
   private readonly handlePointerUp = (event: PointerEvent): void => {
-    if (!this.dragging) return;
-    if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
-    const idleMs = this.nowFn() - this.lastMoveTimeMs;
-    if (!this.hasMovedDuringDrag || idleMs > STATIONARY_RELEASE_THRESHOLD_MS) {
-      this.yawVelocityRadS = 0;
-      this.pitchVelocityRadS = 0;
+    if (!this.activePointers.has(event.pointerId)) return;
+    this.activePointers.delete(event.pointerId);
+
+    switch (this.gesture.kind) {
+      case 'idle':
+        return;
+
+      case 'drag': {
+        if (event.pointerId !== this.gesture.pointerId) return;
+        const idleMs = this.nowFn() - this.gesture.lastMoveTimeMs;
+        if (!this.gesture.hasMoved || idleMs > STATIONARY_RELEASE_THRESHOLD_MS) {
+          this.yawVelocityRadS = 0;
+          this.pitchVelocityRadS = 0;
+        }
+        this.gesture = { kind: 'idle' };
+        return;
+      }
+
+      case 'pinch': {
+        if (this.activePointers.size >= 2) {
+          this.enterPinchFromActivePointers();
+          return;
+        }
+        const remaining = this.activePointers.entries().next().value;
+        if (remaining) {
+          this.enterDrag(remaining[0], remaining[1]);
+        } else {
+          this.yawVelocityRadS = 0;
+          this.pitchVelocityRadS = 0;
+          this.gesture = { kind: 'idle' };
+        }
+        return;
+      }
+
+      default: {
+        const _exhaustive: never = this.gesture;
+        return _exhaustive;
+      }
     }
-    this.dragging = false;
-    this.activePointerId = null;
   };
 
   private readonly handleWheel = (event: WheelEvent): void => {
