@@ -19,9 +19,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: 'com.paleblue.orbital',
+    versionCode: 1,
     adaptiveIcon: {
       backgroundColor: '#010206',
     },
   },
-  plugins: ['expo-status-bar', 'expo-asset', './plugins/withLoopbackCleartext.js'],
+  plugins: [
+    'expo-status-bar',
+    'expo-asset',
+    './plugins/withLoopbackCleartext.js',
+    './plugins/withWebViewportAssets.js',
+  ],
 });

@@ -112,31 +112,16 @@ function assertLoopbackOrigin(origin: string): string {
 }
 
 async function resolveDefaultNativeAssetDir(assetSubdir: string): Promise<string> {
-  const [{ Platform }, staticServerModule] = await Promise.all([
-    import('react-native'),
-    import('@dr.pogodin/react-native-static-server'),
-  ]);
-
-  const fileDir = staticServerModule.resolveAssetsPath(assetSubdir);
-  if (Platform.OS === 'android') {
-    await staticServerModule.extractBundledAssets(fileDir, assetSubdir);
-  }
-  return fileDir;
+  return assetSubdir;
 }
 
 const defaultNativeServerFactory: StaticServerFactory = async (config) => {
-  const staticServerModule = await import('@dr.pogodin/react-native-static-server');
-  const StaticServerCtor = staticServerModule.default;
-  const instance = new StaticServerCtor({
-    fileDir: config.fileDir,
-    hostname: config.hostname,
-    port: config.port,
-    stopInBackground: false,
-  });
+  const { getLocalViewportServerModule } = await import('../../modules/local-viewport-server');
+  const nativeServer = getLocalViewportServerModule();
 
   return {
-    start: () => instance.start(),
-    stop: () => instance.stop(),
+    start: () => nativeServer.start(config.fileDir),
+    stop: () => nativeServer.stop(),
   };
 };
 

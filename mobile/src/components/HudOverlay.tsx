@@ -1,6 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Platform, Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { BlurView } from 'expo-blur';
 import type {
   CameraPresetId,
@@ -76,8 +75,14 @@ export function HudOverlay({
     Math.max(0, Math.min(1, state.loadProgress.fraction)) * 100
   )}%`;
 
+  const topInset = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 44;
+  const bottomInset = Platform.OS === 'android' ? 12 : 24;
+
   return (
-    <SafeAreaView style={StyleSheet.absoluteFill} pointerEvents="box-none">
+    <View
+      style={[StyleSheet.absoluteFill, { paddingTop: topInset, paddingBottom: bottomInset }]}
+      pointerEvents="box-none"
+    >
       {state.hudVisible ? (
         <View style={styles.hudContainer} pointerEvents="box-none">
           <TelemetryHeader
@@ -172,7 +177,7 @@ export function HudOverlay({
           </View>
         </View>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 

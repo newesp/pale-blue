@@ -1,7 +1,7 @@
 import React, { useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { BlurView } from 'expo-blur';
-import Slider from '@react-native-community/slider';
+import { RangeSlider as Slider } from './RangeSlider';
 import {
   LIVE_SATELLITE_ORDER,
   LIVE_SATELLITE_REGISTRY,

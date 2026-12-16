@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import type { WebView } from 'react-native-webview';
 import type { TextureQualityTier } from '@pale-blue/shared';
@@ -141,11 +139,9 @@ function PaleBlueShell(): React.JSX.Element {
 
 export function App(): React.JSX.Element {
   return (
-    <GestureHandlerRootView style={styles.root}>
-      <SafeAreaProvider>
-        <PaleBlueShell />
-      </SafeAreaProvider>
-    </GestureHandlerRootView>
+    <View style={styles.root}>
+      <PaleBlueShell />
+    </View>
   );
 }
 

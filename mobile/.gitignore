@@ -2,8 +2,9 @@ node_modules/
 .expo/
 .expo-export-check/
 dist/
-ios/
-android/
+/ios/
+/android/
+modules/*/android/build/
 assets/web-viewport/
 *.log
 *.tsbuildinfo

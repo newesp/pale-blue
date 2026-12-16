@@ -1,12 +1,13 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  GestureDetector,
-  usePanGesture,
-  usePinchGesture,
-  useSimultaneousGestures,
-  useTapGesture,
-} from 'react-native-gesture-handler';
+  Image,
+  PanResponder,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type GestureResponderEvent,
+} from 'react-native';
 import {
   LIVE_SATELLITE_REGISTRY,
   resolveLiveSatelliteImage,
@@ -64,8 +65,11 @@ export function LiveEarthScreen({
   const transformRef = useRef<TransformState>(transform);
   transformRef.current = transform;
 
+  const pinchStartDistanceRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef<number>(1.0);
   const panStartRef = useRef<{ readonly x: number; readonly y: number }>({ x: 0, y: 0 });
+  const lastTapMsRef = useRef<number>(0);
+  const movedDuringTouchRef = useRef<boolean>(false);
   const loadedCountRef = useRef<number>(0);
   const expectedImagesRef = useRef<number>(1);
   const requestIdRef = useRef<number>(0);
@@ -156,63 +160,107 @@ export function LiveEarthScreen({
     setErrorMessage('衛星影像載入失敗');
   }, []);
 
-  const panGesture = usePanGesture({
-    disableReanimated: true,
-    maxPointers: 1,
-    onBegin: () => {
-      panStartRef.current = {
-        x: transformRef.current.panX,
-        y: transformRef.current.panY,
-      };
-    },
-    onUpdate: (event) => {
-      const currentZoom = transformRef.current.zoom;
-      const clamped = clampPan(
-        panStartRef.current.x + event.translationX,
-        panStartRef.current.y + event.translationY,
-        currentZoom
-      );
-      setTransform((prev) => ({
-        ...prev,
-        panX: clamped.x,
-        panY: clamped.y,
-      }));
-    },
-  });
+  const getPinchDistance = (evt: GestureResponderEvent): number | null => {
+    const touches = evt.nativeEvent.touches;
+    const first = touches[0];
+    const second = touches[1];
+    if (!first || !second) return null;
+    return Math.hypot(second.pageX - first.pageX, second.pageY - first.pageY);
+  };
 
-  const pinchGesture = usePinchGesture({
-    disableReanimated: true,
-    onBegin: () => {
-      pinchStartZoomRef.current = transformRef.current.zoom;
-    },
-    onUpdate: (event) => {
-      const nextZoom = clamp(pinchStartZoomRef.current * event.scale, MIN_ZOOM, MAX_ZOOM);
-      const clamped = clampPan(transformRef.current.panX, transformRef.current.panY, nextZoom);
-      setTransform({
-        zoom: nextZoom,
-        panX: clamped.x,
-        panY: clamped.y,
-      });
-    },
-  });
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: (evt) => {
+          movedDuringTouchRef.current = false;
+          panStartRef.current = {
+            x: transformRef.current.panX,
+            y: transformRef.current.panY,
+          };
+          const dist = getPinchDistance(evt);
+          if (dist !== null && dist >= 8) {
+            pinchStartDistanceRef.current = dist;
+            pinchStartZoomRef.current = transformRef.current.zoom;
+          } else {
+            pinchStartDistanceRef.current = null;
+          }
+        },
+        onPanResponderMove: (evt, gestureState) => {
+          const dist = getPinchDistance(evt);
+          if (dist !== null && dist >= 8) {
+            movedDuringTouchRef.current = true;
+            if (pinchStartDistanceRef.current === null) {
+              pinchStartDistanceRef.current = dist;
+              pinchStartZoomRef.current = transformRef.current.zoom;
+              return;
+            }
+            const ratio = dist / pinchStartDistanceRef.current;
+            const nextZoom = clamp(pinchStartZoomRef.current * ratio, MIN_ZOOM, MAX_ZOOM);
+            const clamped = clampPan(
+              transformRef.current.panX,
+              transformRef.current.panY,
+              nextZoom
+            );
+            setTransform({
+              zoom: nextZoom,
+              panX: clamped.x,
+              panY: clamped.y,
+            });
+            return;
+          }
 
-  const doubleTapGesture = useTapGesture({
-    disableReanimated: true,
-    numberOfTaps: 2,
-    onDeactivate: (event) => {
-      if (!event.canceled) {
-        resetView();
-      }
-    },
-  });
+          if (pinchStartDistanceRef.current !== null) {
+            // Transitioning from 2-finger pinch back to 1-finger pan: re-anchor cleanly
+            pinchStartDistanceRef.current = null;
+            panStartRef.current = {
+              x: transformRef.current.panX - gestureState.dx,
+              y: transformRef.current.panY - gestureState.dy,
+            };
+            return;
+          }
 
-  const composedGesture = useSimultaneousGestures(panGesture, pinchGesture, doubleTapGesture);
+          if (Math.hypot(gestureState.dx, gestureState.dy) > 6) {
+            movedDuringTouchRef.current = true;
+          }
+          const currentZoom = transformRef.current.zoom;
+          const clamped = clampPan(
+            panStartRef.current.x + gestureState.dx,
+            panStartRef.current.y + gestureState.dy,
+            currentZoom
+          );
+          setTransform((prev) => ({
+            ...prev,
+            panX: clamped.x,
+            panY: clamped.y,
+          }));
+        },
+        onPanResponderRelease: () => {
+          const wasTap = !movedDuringTouchRef.current && pinchStartDistanceRef.current === null;
+          pinchStartDistanceRef.current = null;
+          if (wasTap) {
+            const now = Date.now();
+            if (now - lastTapMsRef.current < 300) {
+              lastTapMsRef.current = 0;
+              resetView();
+            } else {
+              lastTapMsRef.current = now;
+            }
+          }
+        },
+        onPanResponderTerminate: () => {
+          pinchStartDistanceRef.current = null;
+        },
+      }),
+    [resetView]
+  );
+
   const currentReqId = requestIdRef.current;
 
   return (
     <View style={[StyleSheet.absoluteFill, styles.root]}>
-      <GestureDetector gesture={composedGesture}>
-        <View style={styles.stage}>
+      <View style={styles.stage} {...panResponder.panHandlers}>
           {resolved !== null && (
             <View
               style={[
@@ -266,8 +314,7 @@ export function LiveEarthScreen({
               </Text>
             </View>
           )}
-        </View>
-      </GestureDetector>
+      </View>
     </View>
   );
 }
