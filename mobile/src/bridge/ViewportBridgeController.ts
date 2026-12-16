@@ -41,7 +41,10 @@ export class ViewportBridgeController {
   private pendingCommands: RnToWebMessage[] = [];
   private appActive = true;
   private mode: AppMode = 'simulation';
-  private lastSentPaused = false;
+  private sentPauseByReason: Record<ViewportPauseReason, boolean> = {
+    background: false,
+    live_mode: false,
+  };
 
   constructor(options: ViewportBridgeControllerOptions) {
     this.injectScript = options.injectScript;
@@ -75,7 +78,7 @@ export class ViewportBridgeController {
     switch (msg.type) {
       case 'bridge/booted': {
         this.phase = 'initializing';
-        this.lastSentPaused = false;
+        this.resetSentPauseReasons();
         this.onEvent(msg);
         const ctx = this.getInitContext();
         const initMsg: RnToWebMessage = {
@@ -98,7 +101,7 @@ export class ViewportBridgeController {
         this.phase = 'ready';
         this.onEvent(msg);
         this.flushPendingCommands();
-        this.reconcilePauseState(this.appActive ? 'live_mode' : 'background');
+        this.reconcilePauseReasons();
         return;
       }
 
@@ -184,26 +187,33 @@ export class ViewportBridgeController {
   setAppActive(active: boolean): void {
     if (this.appActive === active) return;
     this.appActive = active;
-    this.reconcilePauseState('background');
+    this.reconcilePauseReasons();
   }
 
   setMode(mode: AppMode): void {
     if (this.mode === mode) return;
     this.mode = mode;
-    this.reconcilePauseState('live_mode');
+    this.reconcilePauseReasons();
   }
 
   handleProcessTerminated(): void {
     this.phase = 'terminated';
     this.pendingCommands = [];
-    this.lastSentPaused = false;
+    this.resetSentPauseReasons();
     this.onProcessTerminated?.();
   }
 
   resetForRemount(): void {
     this.phase = 'waiting_boot';
     this.pendingCommands = [];
-    this.lastSentPaused = false;
+    this.resetSentPauseReasons();
+  }
+
+  private resetSentPauseReasons(): void {
+    this.sentPauseByReason = {
+      background: false,
+      live_mode: false,
+    };
   }
 
   private flushPendingCommands(): void {
@@ -212,28 +222,31 @@ export class ViewportBridgeController {
     this.pendingCommands = [];
     for (const cmd of queued) {
       if (cmd.type === 'engine/setPaused') {
-        this.lastSentPaused = cmd.paused;
+        this.sentPauseByReason[cmd.reason] = cmd.paused;
       }
       this.injectScript(buildInjectScript(cmd));
     }
   }
 
-  private reconcilePauseState(triggerReason: ViewportPauseReason): void {
-    const shouldPause = !this.appActive || this.mode === 'live';
+  private reconcilePauseReasons(): void {
     if (this.phase !== 'ready') {
       return;
     }
-    if (shouldPause === this.lastSentPaused) {
-      return;
+    const desired: Readonly<Record<ViewportPauseReason, boolean>> = {
+      background: !this.appActive,
+      live_mode: this.mode === 'live',
+    };
+    const reasons: readonly ViewportPauseReason[] = ['background', 'live_mode'];
+    for (const reason of reasons) {
+      if (desired[reason] === this.sentPauseByReason[reason]) continue;
+      this.sentPauseByReason[reason] = desired[reason];
+      this.sendCommand((seq) => ({
+        v: BRIDGE_PROTOCOL_VERSION,
+        type: 'engine/setPaused',
+        seq,
+        paused: desired[reason],
+        reason,
+      }));
     }
-    this.lastSentPaused = shouldPause;
-    const reason: ViewportPauseReason = !this.appActive ? 'background' : triggerReason;
-    this.sendCommand((seq) => ({
-      v: BRIDGE_PROTOCOL_VERSION,
-      type: 'engine/setPaused',
-      seq,
-      paused: shouldPause,
-      reason,
-    }));
   }
 }

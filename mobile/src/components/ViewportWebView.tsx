@@ -20,7 +20,10 @@ export interface ViewportWebViewProps {
   readonly onLoadError: (message: string) => void;
 }
 
-const ALLOWED_ORIGINS: string[] = ['http://127.0.0.1:*', 'http://localhost:*', 'http://*'];
+const ALLOWED_ORIGINS: string[] =
+  typeof __DEV__ !== 'undefined' && __DEV__
+    ? ['http://127.0.0.1:*', 'http://localhost:*', 'http://*']
+    : ['http://127.0.0.1:*', 'http://localhost:*'];
 
 export function ViewportWebView({
   webViewRef,

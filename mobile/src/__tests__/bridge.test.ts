@@ -168,7 +168,7 @@ describe('ViewportBridgeController', () => {
     expect(allSent[2]?.type).toBe('sim/setAltitude');
   });
 
-  it('pauses on AppState background and keeps paused when returning active in Live mode', () => {
+  it('synchronizes background and live_mode pause reasons independently without sticking paused', () => {
     const ctx = setup();
     ctx.controller.handleRawMessage(
       JSON.stringify({ v: BRIDGE_PROTOCOL_VERSION, type: 'bridge/booted' })
@@ -189,28 +189,41 @@ describe('ViewportBridgeController', () => {
       })
     );
 
+    // Mirror WebBridgeHost's Set<ViewportPauseReason> to prove cross-runtime convergence
+    const activePauseReasons = new Set<'background' | 'live_mode'>();
+    let processedCount = ctx.getSentMessages().length;
+    const replayNewPauseCommands = (): void => {
+      const messages = ctx.getSentMessages().slice(processedCount);
+      processedCount += messages.length;
+      for (const msg of messages) {
+        if (msg.type === 'engine/setPaused') {
+          if (msg.paused) {
+            activePauseReasons.add(msg.reason);
+          } else {
+            activePauseReasons.delete(msg.reason);
+          }
+        }
+      }
+    };
+
     ctx.controller.setAppActive(false);
-    let sent = ctx.getSentMessages();
-    expect(sent[sent.length - 1]).toMatchObject({
-      type: 'engine/setPaused',
-      paused: true,
-      reason: 'background',
-    });
+    replayNewPauseCommands();
+    expect(Array.from(activePauseReasons)).toEqual(['background']);
 
-    // Switch to Live mode while backgrounded, then return active -> must stay paused
+    // Switch to Live mode while backgrounded, then return active -> must stay paused under live_mode
     ctx.controller.setMode('live');
-    const countBeforeActive = ctx.injectedScripts.length;
-    ctx.controller.setAppActive(true);
-    expect(ctx.injectedScripts).toHaveLength(countBeforeActive);
+    replayNewPauseCommands();
+    expect(activePauseReasons.has('background')).toBe(true);
+    expect(activePauseReasons.has('live_mode')).toBe(true);
 
-    // Switching back to simulation while active -> resumes engine
+    ctx.controller.setAppActive(true);
+    replayNewPauseCommands();
+    expect(Array.from(activePauseReasons)).toEqual(['live_mode']);
+
+    // Switching back to simulation while active -> clears last reason and resumes engine
     ctx.controller.setMode('simulation');
-    sent = ctx.getSentMessages();
-    expect(sent[sent.length - 1]).toMatchObject({
-      type: 'engine/setPaused',
-      paused: false,
-      reason: 'live_mode',
-    });
+    replayNewPauseCommands();
+    expect(activePauseReasons.size).toBe(0);
   });
 
   it('recovers from WebView process termination by re-initializing with latest state', () => {
