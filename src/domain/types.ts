@@ -1,24 +1,23 @@
 import type * as THREE from 'three';
+import type {
+  CameraPresetId,
+  CameraTelemetrySnapshot,
+  OrbitRegime,
+  PresetSpec,
+  SimulationCoreState,
+  TextureQualityTier,
+  TimeScale,
+} from '@pale-blue/shared';
 
-export type CameraPresetId = 'leo' | 'terminator' | 'aurora' | 'geo' | 'pbd';
-
-export interface PresetSpec {
-  readonly id: CameraPresetId;
-  readonly label: string;
-  readonly altitudeKm: number;
-  readonly orbitPhaseRad: number;
-  readonly inclinationDeg: number;
-  readonly ascendingNodeDeg: number;
-  /** Initial free-look pitch offset in radians (negative looks down toward Earth horizon). */
-  readonly lookPitchRad: number;
-  /** Initial free-look yaw offset in radians. */
-  readonly lookYawRad: number;
-  /** Simulated UTC minutes from midnight (0..1440). */
-  readonly utcMinutes: number;
-  /** Day of year (1..365) for solar declination. */
-  readonly dayOfYear: number;
-  readonly cruiseEnabled: boolean;
-}
+export type {
+  CameraPresetId,
+  CameraTelemetrySnapshot,
+  OrbitRegime,
+  PresetSpec,
+  SimulationCoreState,
+  TextureQualityTier,
+  TimeScale,
+};
 
 export interface EphemerisSnapshot {
   /** Normalized direction vector from Earth center toward the Sun in world space. */
@@ -31,16 +30,11 @@ export interface EphemerisSnapshot {
   readonly solarDeclinationRad: number;
 }
 
-export interface CameraTelemetry {
-  readonly altitudeKm: number;
-  readonly orbitalSpeedKmS: number;
-  readonly subSatelliteLatDeg: number;
-  readonly subSatelliteLonDeg: number;
+export interface CameraTelemetry extends CameraTelemetrySnapshot {
   /** Estimated scene exposure multiplier (1.0 = sunlit Earth fills view, higher = dark space / night side). */
   readonly starExposure: number;
   /** Fraction [0..1] of camera forward view looking into sunlit Earth. */
   readonly earthGlareFactor: number;
-  readonly regime: 'LEO' | 'MEO' | 'GEO' | 'DEEP';
 }
 
 export interface SimulationState {

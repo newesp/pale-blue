@@ -29,8 +29,7 @@ export const MOON_DISTANCE = MOON_DISTANCE_KM / KM_PER_UNIT; // 384.4
 export const SUN_DISTANCE_UNITS = 14960; // Scaled far enough for parallel rays without precision issues
 export const SKY_DOME_RADIUS = 22000;
 
-export const MIN_ALTITUDE_KM = 250;
-export const MAX_ALTITUDE_KM = 384400;
+export { MAX_ALTITUDE_KM, MIN_ALTITUDE_KM } from '@pale-blue/shared';
 
 /** Earth standard gravitational parameter (km^3 / s^2). */
 export const GM_EARTH_KM3_S2 = 398600.4418;

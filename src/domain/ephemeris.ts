@@ -3,11 +3,15 @@ import {
   EARTH_OBLIQUITY_RAD,
   EARTH_RADIUS_KM,
   GM_EARTH_KM3_S2,
-  MAX_ALTITUDE_KM,
-  MIN_ALTITUDE_KM,
   MOON_DISTANCE,
 } from './constants';
 import type { EphemerisSnapshot } from './types';
+
+export {
+  altitudeKmToNormalized,
+  classifyOrbitRegime,
+  normalizedToAltitudeKm,
+} from '@pale-blue/shared';
 
 const TWO_PI = Math.PI * 2;
 
@@ -25,33 +29,6 @@ export function computeOrbitalSpeedKmS(altitudeKm: number): number {
 export function computeOrbitalAngularSpeedRadS(altitudeKm: number): number {
   const rKm = EARTH_RADIUS_KM + Math.max(0, altitudeKm);
   return Math.sqrt(GM_EARTH_KM3_S2 / (rKm * rKm * rKm));
-}
-
-/**
- * Logarithmic mapping between slider [0..1] and altitude [MIN_ALTITUDE_KM..MAX_ALTITUDE_KM].
- */
-export function normalizedToAltitudeKm(t: number): number {
-  const clamped = Math.max(0, Math.min(1, t));
-  const minLog = Math.log10(MIN_ALTITUDE_KM);
-  const maxLog = Math.log10(MAX_ALTITUDE_KM);
-  return Math.pow(10, minLog + clamped * (maxLog - minLog));
-}
-
-export function altitudeKmToNormalized(altitudeKm: number): number {
-  const clamped = Math.max(MIN_ALTITUDE_KM, Math.min(MAX_ALTITUDE_KM, altitudeKm));
-  const minLog = Math.log10(MIN_ALTITUDE_KM);
-  const maxLog = Math.log10(MAX_ALTITUDE_KM);
-  return (Math.log10(clamped) - minLog) / (maxLog - minLog);
-}
-
-/**
- * Classify orbital altitude regime.
- */
-export function classifyOrbitRegime(altitudeKm: number): 'LEO' | 'MEO' | 'GEO' | 'DEEP' {
-  if (altitudeKm < 2000) return 'LEO';
-  if (altitudeKm < 34000) return 'MEO';
-  if (altitudeKm < 42000) return 'GEO';
-  return 'DEEP';
 }
 
 /**
